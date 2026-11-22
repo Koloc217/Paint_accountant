@@ -52,7 +52,6 @@ const EN = {
   "Только того же типа": "Same type only",
   "Похожих красок не найдено в хранилищах.": "No similar paints found in storages.",
   "Вон там лежит: ": "Located at: ",
-  "Открыть": "Open",
   "Выгрузить": "Export",
   "Выгрузить список": "Export the list",
   "Кратко — для нейросети": "Short — for a chatbot",

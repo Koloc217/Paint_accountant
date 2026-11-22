@@ -411,6 +411,33 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
   const conflict = t('Такая краска уже есть в каталоге — найдите её и поменяйте количество');
   let andAnother = false;
 
+  async function createPaint(body) {
+    try {
+      return await api('POST', '/paints', body);
+    } catch (err) {
+      if (isPaintExists(err) && body.quantity > 0) {
+        // the paint is already in the catalog (maybe in another storage): offer to add pots to it
+        const where = placement.selectedOptions[0].textContent.replace(' ✋', '').trim();
+        const ok = await confirmDialog({
+          title: t('Такая краска уже есть в каталоге'),
+          text: t('Добавить {0} → {1}?', countPots(body.quantity), where),
+          confirmLabel: t('Добавить'), kind: 'primary',
+        });
+        if (!ok) return null; // cancelled — stay on the form
+        const r = await addPots({ id: err.detail.paint_id, name: body.name },
+          { count: body.quantity, storage_id: body.storage_id });
+        if (!r) return null; // cancelled in the "at hand" question
+        return { ...r.paint, notice: r.notice };
+      }
+      if (isDuplicate(err)) {
+        const extra = await askAboutDuplicate(body.name, err.detail, body.quantity);
+        if (!extra) return null; // cancelled — stay on the form
+        return await api('POST', '/paints', { ...body, ...extra });
+      }
+      throw err;
+    }
+  }
+
   const form = h('form', { class: 'form', novalidate: false });
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -420,31 +447,8 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
     buttons.forEach(b => { b.disabled = true; });
     try {
       if (isNew) {
-        let created;
-        try {
-          created = await api('POST', '/paints', body);
-        } catch (err) {
-          if (isPaintExists(err) && body.quantity > 0) {
-            // the paint is already in the catalog (maybe in another storage): offer to add pots to it
-            const where = placement.selectedOptions[0].textContent.replace(' ✋', '').trim();
-            const ok = await confirmDialog({
-              title: t('Такая краска уже есть в каталоге'),
-              text: t('Добавить {0} → {1}?', countPots(body.quantity), where),
-              confirmLabel: t('Добавить'), kind: 'primary',
-            });
-            if (!ok) return; // cancelled — stay on the form
-            const r = await addPots({ id: err.detail.paint_id, name: body.name },
-              { count: body.quantity, storage_id: body.storage_id });
-            if (!r) return; // cancelled in the "at hand" question
-            created = { ...r.paint, notice: r.notice };
-          } else if (!isDuplicate(err)) {
-            throw err;
-          } else {
-            const extra = await askAboutDuplicate(body.name, err.detail, body.quantity);
-            if (!extra) return; // cancelled — stay on the form
-            created = await api('POST', '/paints', { ...body, ...extra });
-          }
-        }
+        const created = await createPaint(body);
+        if (!created) return;
         rememberManufacturer(created.manufacturer_id);
         if (created.notice) showNotice(created, created.notice);
         else toast(t('«{0}» добавлена (0 банок)', created.name), 'ok');
