@@ -352,3 +352,99 @@ def test_names_are_tidied_on_saving(client):
     assert box["name"] == "Коробка 7"
     assert client.patch(f"/api/storages/{box['id']}", json={"name": " Ящик "}).json()["name"] == "Ящик"
     assert client.post("/api/storages", json={"name": "ящик  "}).status_code == 409
+
+
+def test_similar_paints_api(client):
+    # Tags
+    met_tag = next(t for t in client.get("/api/tags").json() if "метал" in t["name"].lower() or "metal" in t["name"].lower())
+    tech_tag = next(t for t in client.get("/api/tags").json() if "техн" in t["name"].lower() or "tech" in t["name"].lower())
+
+    # Add paints
+    p_gold1 = client.post("/api/paints", json={
+        "name": "Gold 1", "manufacturer": "TestMaker", "hex": "#ffd700", "tag_ids": [met_tag["id"]], "quantity": 1
+    }).json()
+    p_gold2 = client.post("/api/paints", json={
+        "name": "Gold 2", "manufacturer": "TestMaker", "hex": "#ffd800", "tag_ids": [met_tag["id"]], "quantity": 1
+    }).json()
+    p_yellow = client.post("/api/paints", json={
+        "name": "Yellow Non-metal", "manufacturer": "TestMaker", "hex": "#ffd700", "quantity": 1
+    }).json()
+    p_varnish = client.post("/api/paints", json={
+        "name": "Matt Varnish", "manufacturer": "TestMaker", "hex": "#ffd700", "tag_ids": [tech_tag["id"]], "quantity": 1
+    }).json()
+    p_no_hex = client.post("/api/paints", json={
+        "name": "Unknown Hex", "manufacturer": "TestMaker", "quantity": 1
+    }).json()
+
+    # 1. Search for p_gold1 (metallic):
+    # Under same_type=True, must match p_gold2 (metallic), but NOT p_yellow (non-metal) and NOT p_varnish (technical)
+    r1 = client.get(f"/api/paints/{p_gold1['id']}/similar").json()
+    assert r1["status"] == "ok"
+    assert r1["target"]["category"] == "metallic"
+    matches1 = r1["matches"]
+    assert len(matches1) == 1
+    assert matches1[0]["id"] == p_gold2["id"]
+    assert matches1[0]["category"] == "metallic"
+
+    # 2. Search for p_yellow (base):
+    # Must NOT match p_gold1 or p_gold2 (metallic), and NOT p_varnish
+    r2 = client.get(f"/api/paints/{p_yellow['id']}/similar").json()
+    assert r2["status"] == "ok"
+    assert r2["target"]["category"] == "base"
+    for m in r2["matches"]:
+        assert m["category"] == "base"
+
+    # 3. Technical paint returns status 'technical'
+    r3 = client.get(f"/api/paints/{p_varnish['id']}/similar").json()
+    assert r3["status"] == "technical"
+    assert len(r3["matches"]) == 0
+
+    # 4. Paint with no hex returns status 'no_hex'
+    r4 = client.get(f"/api/paints/{p_no_hex['id']}/similar").json()
+    assert r4["status"] == "no_hex"
+    assert len(r4["matches"]) == 0
+
+    # 5. Combined wash / contrast / ink group
+    ink_tag = next(t for t in client.get("/api/tags").json() if "чернил" in t["name"].lower() or "ink" in t["name"].lower())
+    contrast_tag = next(t for t in client.get("/api/tags").json() if "контраст" in t["name"].lower() or "contrast" in t["name"].lower())
+    oil_tag = next(t for t in client.get("/api/tags").json() if "масл" in t["name"].lower() or "oil" in t["name"].lower())
+
+    p_ink1 = client.post("/api/paints", json={
+        "name": "Ink Blue 1", "manufacturer": "TestMaker", "hex": "#0000ff", "tag_ids": [ink_tag["id"]], "quantity": 1
+    }).json()
+    p_ink2 = client.post("/api/paints", json={
+        "name": "Ink Blue 2", "manufacturer": "TestMaker", "hex": "#0000ee", "tag_ids": [ink_tag["id"]], "quantity": 1
+    }).json()
+    p_contrast = client.post("/api/paints", json={
+        "name": "Contrast Blue", "manufacturer": "TestMaker", "hex": "#0000fd", "tag_ids": [contrast_tag["id"]], "quantity": 1
+    }).json()
+
+    # Ink matches both other Ink and Contrast (united into wash_contrast_ink), but not Base or Metallic
+    r_ink = client.get(f"/api/paints/{p_ink1['id']}/similar").json()
+    assert r_ink["target"]["category"] == "wash_contrast_ink"
+    assert len(r_ink["matches"]) == 2
+    matched_ids = {m["id"] for m in r_ink["matches"]}
+    assert matched_ids == {p_ink2["id"], p_contrast["id"]}
+    for m in r_ink["matches"]:
+        assert m["category"] == "wash_contrast_ink"
+
+    # Contrast also matches Ink and other Contrasts
+    r_contrast = client.get(f"/api/paints/{p_contrast['id']}/similar").json()
+    assert r_contrast["target"]["category"] == "wash_contrast_ink"
+    assert len(r_contrast["matches"]) == 2
+
+    # 6. Oil paints isolation: Oil matches only Oil!
+    p_oil1 = client.post("/api/paints", json={
+        "name": "Oil Blue 1", "manufacturer": "TestMaker", "hex": "#0000ff", "tag_ids": [oil_tag["id"]], "quantity": 1
+    }).json()
+    p_oil2 = client.post("/api/paints", json={
+        "name": "Oil Blue 2", "manufacturer": "TestMaker", "hex": "#0000ee", "tag_ids": [oil_tag["id"]], "quantity": 1
+    }).json()
+
+    r_oil = client.get(f"/api/paints/{p_oil1['id']}/similar").json()
+    assert r_oil["target"]["category"] == "oil"
+    assert len(r_oil["matches"]) == 1
+    assert r_oil["matches"][0]["id"] == p_oil2["id"]
+    assert r_oil["matches"][0]["category"] == "oil"
+
+

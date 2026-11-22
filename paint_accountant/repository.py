@@ -13,6 +13,14 @@ import re
 import sqlite3
 from typing import Any, Iterable
 
+from .color_math import (
+    PAINT_CATEGORIES,
+    classify_paint_category,
+    delta_e_76,
+    delta_e_cie2000,
+    hex_to_lab,
+    perception_rating,
+)
 from .textclean import clean_text
 
 
@@ -671,6 +679,159 @@ def get_paint_by_uuid(conn: sqlite3.Connection, paint_uuid: str) -> dict:
     return _assemble_paints(conn, rows)[0]
 
 
+def find_similar_paints(
+    conn: sqlite3.Connection,
+    paint_id: int,
+    *,
+    in_stock_only: bool = True,
+    same_type: bool = True,
+    limit: int = 5,
+    lang: str = "ru",
+) -> dict[str, Any]:
+    """Find similar paints by color difference (CIEDE2000), respecting paint categories.
+
+    - Target without hex returns status 'no_hex'.
+    - Target tagged varnish/technical returns status 'technical' (color search not applicable).
+    - If same_type is True: metallic only matches metallic, base only matches base, etc.
+    - Technical/varnish paints are excluded from matches.
+    """
+    target = get_paint(conn, paint_id)
+    target_tag_names = [t["name"] for t in target.get("tags", [])]
+    target_cat = classify_paint_category(target_tag_names)
+    cat_info = PAINT_CATEGORIES.get(target_cat, {})
+    cat_label = cat_info.get(lang, cat_info.get("ru", target_cat))
+
+    if not target.get("hex"):
+        return {
+            "status": "no_hex",
+            "message": "У краски не задан цвет (HEX)" if lang == "ru" else "Paint has no color (HEX)",
+            "target": {
+                "id": target["id"],
+                "name": target["name"],
+                "manufacturer": target["manufacturer"],
+                "hex": None,
+                "category": target_cat,
+                "category_label": cat_label,
+                "tags": target.get("tags", []),
+            },
+            "matches": [],
+        }
+
+    if target_cat == "technical":
+        return {
+            "status": "technical",
+            "message": (
+                "Цветовой поиск не применяется к лакам и техническим средствам"
+                if lang == "ru"
+                else "Color search is not applicable to varnishes and technical auxiliaries"
+            ),
+            "target": {
+                "id": target["id"],
+                "name": target["name"],
+                "manufacturer": target["manufacturer"],
+                "hex": target.get("hex"),
+                "category": target_cat,
+                "category_label": cat_label,
+                "tags": target.get("tags", []),
+            },
+            "category": target_cat,
+            "matches": [],
+        }
+
+    target_lab = hex_to_lab(target["hex"])
+
+    rows = conn.execute(
+        _PAINT_SELECT + " WHERE p.hex IS NOT NULL AND p.id != ?", (paint_id,)
+    ).fetchall()
+    candidates = _assemble_paints(conn, rows)
+
+    matches = []
+    for cand in candidates:
+        if in_stock_only and cand["quantity"] <= 0:
+            continue
+
+        cand_tag_names = [t["name"] for t in cand.get("tags", [])]
+        cand_cat = classify_paint_category(cand_tag_names)
+
+        # Always exclude technical/varnish products from color matches
+        if cand_cat == "technical":
+            continue
+
+        # Filter by type: metallic to metallic, base to base, etc.
+        if same_type and cand_cat != target_cat:
+            continue
+
+        try:
+            cand_lab = hex_to_lab(cand["hex"])
+        except Exception:
+            continue
+
+        de00 = delta_e_cie2000(target_lab, cand_lab)
+        de76 = delta_e_76(target_lab, cand_lab)
+        rating = perception_rating(de00, lang=lang)
+
+        c_info = PAINT_CATEGORIES.get(cand_cat, {})
+        c_label = c_info.get(lang, c_info.get("ru", cand_cat))
+
+        loc_parts = []
+        for loc in cand.get("locations", []):
+            st = loc.get("storage")
+            fallback_none = "Without storage" if lang == "en" else "Без хранилища"
+            st_name = (
+                (st.get("names", {}).get(lang) or st.get("name") or fallback_none)
+                if st
+                else fallback_none
+            )
+            icon = "✋ " if (st and st.get("at_hand")) else "📦 "
+            unit = ("pot" if loc["quantity"] == 1 else "pots") if lang == "en" else "шт."
+            loc_parts.append(f"{icon}{st_name} ({loc['quantity']} {unit})")
+
+        loc_text = (
+            ", ".join(loc_parts)
+            if loc_parts
+            else ("Out of stock (0 pots)" if lang == "en" else "Нет в наличии (0 шт.)")
+        )
+
+        matches.append(
+            {
+                "id": cand["id"],
+                "name": cand["name"],
+                "manufacturer": cand["manufacturer"],
+                "code": cand["code"],
+                "barcode": cand["barcode"],
+                "hex": cand["hex"],
+                "quantity": cand["quantity"],
+                "locations": cand.get("locations", []),
+                "locations_text": loc_text,
+                "tags": cand.get("tags", []),
+                "category": cand_cat,
+                "category_label": c_label,
+                "delta_e": round(de00, 2),
+                "delta_e_76": round(de76, 2),
+                "perception": rating,
+            }
+        )
+
+    matches.sort(key=lambda m: m["delta_e"])
+
+    return {
+        "status": "ok",
+        "target": {
+            "id": target["id"],
+            "name": target["name"],
+            "manufacturer": target["manufacturer"],
+            "code": target["code"],
+            "hex": target["hex"],
+            "category": target_cat,
+            "category_label": cat_label,
+            "tags": target.get("tags", []),
+        },
+        "same_type": same_type,
+        "in_stock_only": in_stock_only,
+        "matches": matches[:limit],
+    }
+
+
 # ---------- pots: where they lie ----------
 
 AUTO = object()  # "no storage given": use the default storage and its copies rule
@@ -1106,37 +1267,82 @@ def stats(conn: sqlite3.Connection) -> dict:
         """SELECT t.id, t.color, count(pt.paint_id) AS paints
            FROM tag t JOIN paint_tag pt ON pt.tag_id = t.id GROUP BY t.id ORDER BY paints DESC, t.id""")]
 
-    # color spectrum / palette distribution
-    color_map: dict[str, dict] = {
-        gid: {"id": gid, "name": ru, "name_en": en, "color": swatch, "paints": 0, "pots": 0, "samples": []}
-        for gid, ru, en, swatch in COLOR_SPECTRUM
+    # color spectrum / palette distribution (Base vs Metallic)
+    met_tag_ids = {
+        r[0] for r in conn.execute(
+            """SELECT tag_id FROM tag_name
+               WHERE py_lower(name) IN ('металлик', 'металлики', 'metallic', 'metallics')
+               UNION
+               SELECT tag_id FROM tag_keyword
+               WHERE py_lower(keyword) IN ('metal', 'metallic')"""
+        )
     }
-    has_color_count = 0
+    met_paint_ids: set[int] = set()
+    if met_tag_ids:
+        met_paint_ids = {
+            r[0] for r in conn.execute(
+                f"SELECT DISTINCT paint_id FROM paint_tag WHERE tag_id IN ({','.join('?' for _ in met_tag_ids)})",
+                list(met_tag_ids),
+            )
+        }
+
+    total_without_color = one("SELECT count(*) FROM paint WHERE hex IS NULL")
+    if met_paint_ids:
+        met_without_color = conn.execute(
+            f"SELECT count(*) FROM paint WHERE hex IS NULL AND id IN ({','.join('?' for _ in met_paint_ids)})",
+            list(met_paint_ids),
+        ).fetchone()[0]
+    else:
+        met_without_color = 0
+    base_without_color = total_without_color - met_without_color
+
+    def _build_palette(rows: list[dict], without_col: int) -> dict:
+        color_map: dict[str, dict] = {
+            gid: {"id": gid, "name": ru, "name_en": en, "color": swatch, "paints": 0, "pots": 0, "samples": []}
+            for gid, ru, en, swatch in COLOR_SPECTRUM
+        }
+        has_color_count = 0
+        for r in rows:
+            hsl = _hex_to_hsl(r["hex"])
+            if hsl is None:
+                continue
+            has_color_count += 1
+            gid = _classify_paint_color(*hsl)
+            grp = color_map[gid]
+            grp["paints"] += 1
+            grp["pots"] += r["pots"]
+            if len(grp["samples"]) < 30:
+                grp["samples"].append({
+                    "id": r["id"], "name": r["name"], "code": r["code"],
+                    "hex": r["hex"], "manufacturer": r["manufacturer"], "pots": r["pots"],
+                    "_l": hsl[2],
+                })
+        color_groups = [g for g in color_map.values() if g["paints"] > 0]
+        for g in color_groups:
+            g["samples"].sort(key=lambda x: x["_l"])
+            for s in g["samples"]:
+                del s["_l"]
+        return {
+            "total_with_color": has_color_count,
+            "without_color": without_col,
+            "groups": color_groups,
+        }
+
+    base_rows: list[dict] = []
+    met_rows: list[dict] = []
     for r in conn.execute(
         """SELECT p.id, p.name, p.code, p.hex, m.name AS manufacturer,
                   coalesce((SELECT sum(quantity) FROM paint_location WHERE paint_id = p.id), 0) AS pots
            FROM paint p JOIN manufacturer m ON m.id = p.manufacturer_id
            WHERE p.hex IS NOT NULL ORDER BY p.name"""):
-        hsl = _hex_to_hsl(r["hex"])
-        if hsl is None:
-            continue
-        has_color_count += 1
-        gid = _classify_paint_color(*hsl)
-        grp = color_map[gid]
-        grp["paints"] += 1
-        grp["pots"] += r["pots"]
-        if len(grp["samples"]) < 30:
-            grp["samples"].append({
-                "id": r["id"], "name": r["name"], "code": r["code"],
-                "hex": r["hex"], "manufacturer": r["manufacturer"], "pots": r["pots"],
-                "_l": hsl[2],
-            })
+        row = dict(r)
+        if row["id"] in met_paint_ids:
+            met_rows.append(row)
+        else:
+            base_rows.append(row)
 
-    color_groups = [g for g in color_map.values() if g["paints"] > 0]
-    for g in color_groups:
-        g["samples"].sort(key=lambda x: x["_l"])
-        for s in g["samples"]:
-            del s["_l"]
+    base_palette = _build_palette(base_rows, base_without_color)
+    met_palette = _build_palette(met_rows, met_without_color)
 
     return {
         "totals": {
@@ -1152,9 +1358,11 @@ def stats(conn: sqlite3.Connection) -> dict:
         "manufacturers": makers,
         "tags": tags,
         "colors": {
-            "total_with_color": has_color_count,
-            "without_color": one("SELECT count(*) FROM paint WHERE hex IS NULL"),
-            "groups": color_groups,
+            "total_with_color": base_palette["total_with_color"],
+            "without_color": base_palette["without_color"],
+            "groups": base_palette["groups"],
+            "base": base_palette,
+            "metallic": met_palette,
         },
         "tidy": {
             "no_tag": one("SELECT count(*) FROM paint p WHERE NOT EXISTS (SELECT 1 FROM paint_tag WHERE paint_id = p.id)"),

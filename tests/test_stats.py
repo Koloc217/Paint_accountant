@@ -91,3 +91,32 @@ def test_color_spectrum_in_stats(client):
     assert red_grp["samples"][0]["name"] == "Khorne Red"
 
 
+def test_color_spectrum_split_base_and_metallics(client):
+    tags = client.get("/api/tags").json()
+    met_tag = next(t for t in tags if t.get("name") in ("Металлик", "Metallic") or (t.get("names") and (t["names"].get("ru") == "Металлик" or t["names"].get("en") == "Metallic")))
+
+    client.post("/api/paints", json={"name": "Khorne Red", "manufacturer": "Citadel", "hex": "#e53935"})
+    client.post("/api/paints", json={"name": "Leadbelcher", "manufacturer": "Citadel", "hex": "#717478", "tag_ids": [met_tag["id"]]})
+    client.post("/api/paints", json={"name": "Runefang Steel", "manufacturer": "Citadel", "tag_ids": [met_tag["id"]]})
+
+    d = client.get("/api/stats").json()
+    assert "colors" in d
+    assert "base" in d["colors"]
+    assert "metallic" in d["colors"]
+
+    base = d["colors"]["base"]
+    assert base["total_with_color"] == 1
+    assert base["without_color"] == 0
+    base_names = [s["name"] for g in base["groups"] for s in g["samples"]]
+    assert "Khorne Red" in base_names
+    assert "Leadbelcher" not in base_names
+
+    met = d["colors"]["metallic"]
+    assert met["total_with_color"] == 1
+    assert met["without_color"] == 1
+    met_names = [s["name"] for g in met["groups"] for s in g["samples"]]
+    assert "Leadbelcher" in met_names
+    assert "Khorne Red" not in met_names
+
+
+

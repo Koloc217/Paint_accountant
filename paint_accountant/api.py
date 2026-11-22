@@ -351,6 +351,36 @@ def get_paint(paint_id: int, conn: sqlite3.Connection = Conn):
         raise _translate(exc)
 
 
+@router.get("/paints/{paint_id}/similar", tags=["paints"])
+def get_similar_paints(
+    paint_id: int,
+    in_stock: bool = Query(True, description="Only paints in stock (quantity > 0)"),
+    same_type: bool = Query(True, description="Match paint type (metallic to metallic, base to base)"),
+    limit: int = Query(5, ge=1, le=20, description="Max candidates to return"),
+    lang: str = Query("ru", description="Language for labels (ru or en)"),
+    conn: sqlite3.Connection = Conn,
+):
+    """Find similar paints in storages by perceived color (CIEDE2000).
+
+    Takes paint categories into account:
+    - Target without hex returns status 'no_hex'.
+    - Target tagged varnish/technical returns status 'technical' (color search not applicable).
+    - If same_type is True: metallics match only metallics, base only base, wash only wash, etc.
+    - Non-color technical/varnish auxiliaries are excluded from matches.
+    """
+    try:
+        return repo.find_similar_paints(
+            conn,
+            paint_id,
+            in_stock_only=in_stock,
+            same_type=same_type,
+            limit=limit,
+            lang=lang,
+        )
+    except _DOMAIN_ERRORS as exc:
+        raise _translate(exc)
+
+
 @router.patch("/paints/{paint_id}", response_model=Paint, tags=["paints"])
 def update_paint(paint_id: int, body: PaintPatch, conn: sqlite3.Connection = Conn):
     try:

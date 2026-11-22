@@ -66,10 +66,16 @@ export async function viewStats(mount) {
     value: x => x.paints, label: x => x.name, color: x => x.color,
   })) : null;
 
-  // Color palette / spectrum / wheel
-  let colorSection = null;
-  if (d.colors && d.colors.total_with_color) {
-    const col = d.colors;
+  // Color palette / spectrum / wheel (Base vs Metallics)
+  const colorBlock = (col, title) => {
+    if (!col || (!col.total_with_color && !col.without_color)) return null;
+    if (!col.total_with_color) {
+      return section(title,
+        h('p', { class: 'muted', style: 'margin:0' }, t('Красок с цветом нет')),
+        col.without_color
+          ? h('p', { class: 'muted small', style: 'margin:6px 0 0' }, t('Без цвета: {0} красок', col.without_color))
+          : null);
+    }
     const totColor = col.total_with_color;
 
     // SVG donut wheel
@@ -138,7 +144,7 @@ export async function viewStats(mount) {
             title: `${p.name} · ${p.manufacturer}${p.code ? ' · ' + p.code : ''}`,
           }))))));
 
-    colorSection = section(t('Цветовая палитра'),
+    return section(title,
       h('div', { class: 'palette-layout' },
         spectrumBar,
         h('div', { class: 'palette-body' },
@@ -147,6 +153,19 @@ export async function viewStats(mount) {
         col.without_color
           ? h('p', { class: 'muted small', style: 'margin:4px 0 0' }, t('Без цвета: {0} красок', col.without_color))
           : null));
+  };
+
+  let colorPair = null;
+  const baseCol = (d.colors && d.colors.base) || d.colors;
+  const metCol = d.colors && d.colors.metallic;
+  const hasColors = (baseCol && baseCol.total_with_color) || (metCol && metCol.total_with_color);
+
+  if (hasColors) {
+    const baseBlock = colorBlock(baseCol, t('Базовые'));
+    const metBlock = colorBlock(metCol, t('Металлики'));
+    if (baseBlock || metBlock) {
+      colorPair = h('div', { class: 'palette-pair' }, baseBlock, metBlock);
+    }
   }
 
   const tidy = d.tidy || {};
@@ -163,7 +182,7 @@ export async function viewStats(mount) {
         h('div', { class: 'stat-value', style: 'color: var(--accent);' }, '✓'),
         h('div', { class: 'muted small' }, t('всё в порядке')));
 
-  const blocks = [where, makers, colorSection, tags, repeats, twins].filter(Boolean);
+  const blocks = [where, makers, colorPair, tags, repeats, twins].filter(Boolean);
   const sections = h('div', { class: 'stat-blocks' }, ...blocks);
 
   mount(h('div', { class: 'stats-view' }, pageHead(t('Статистика'), null),

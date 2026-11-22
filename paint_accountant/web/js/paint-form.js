@@ -1,6 +1,6 @@
 /* A paint's page: adding a new one and editing. */
 
-import { t } from '../i18n.js';
+import { LANG, t } from '../i18n.js';
 import { api, ApiError, copyText, countPots, explain, h, normHex, toast } from './core.js';
 import {
   addPots, askAboutDuplicate, confirmDialog, deleteButton, isDuplicate, isPaintExists, locationsEditor,
@@ -219,6 +219,150 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
 
   lookupBtn.addEventListener('click', () => lookupOnline());
 
+  // ---- similar paints in storages (for existing paint)
+  let similarInStock = true;
+  let similarSameType = true;
+  const similarBtn = isNew ? null : h('button', {
+    type: 'button',
+    class: 'btn small-btn similar-btn',
+    title: t('Найти похожие краски в хранилищах'),
+    'aria-label': t('Найти похожие краски в хранилищах'),
+    onclick: () => toggleSimilar(),
+  }, t('🔍 Похожие'));
+  const similarBox = isNew ? null : h('div', { class: 'panel similar-box', hidden: true });
+
+  async function loadSimilar() {
+    if (!id || !similarBox) return;
+    similarBox.hidden = false;
+    similarBox.replaceChildren(h('div', { class: 'muted small' }, t('Ищу похожие краски…')));
+
+    try {
+      const data = await api('GET', `/paints/${id}/similar?in_stock=${similarInStock}&same_type=${similarSameType}&limit=6&lang=${LANG}`);
+      if (data.status === 'no_hex') {
+        similarBox.replaceChildren(
+          h('b', null, t('Похожие краски в хранилищах')),
+          h('div', { class: 'muted small', style: 'margin-top:6px' }, t('У краски не задан цвет (HEX). Задайте цвет, чтобы найти похожие.'))
+        );
+        return;
+      }
+      if (data.status === 'technical') {
+        similarBox.replaceChildren(
+          h('b', null, t('Похожие краски в хранилищах')),
+          h('div', { class: 'muted small', style: 'margin-top:6px' }, t('Для лаков и технических средств поиск цвета неприменим.'))
+        );
+        return;
+      }
+
+      function formatLocations(m) {
+        if (!m.locations || !m.locations.length || m.quantity <= 0) {
+          return t('нет в наличии');
+        }
+        return m.locations.map(loc => {
+          const st = loc.storage;
+          const icon = (st && st.at_hand) ? '✋ ' : '📦 ';
+          const stName = st ? st.name : t('без хранилища');
+          return `${icon}${stName} (${countPots(loc.quantity)})`;
+        }).join(', ');
+      }
+
+      const inStockCheck = h('input', {
+        type: 'checkbox',
+        checked: similarInStock,
+        onchange: e => { similarInStock = e.target.checked; loadSimilar(); },
+      });
+      const sameTypeCheck = h('input', {
+        type: 'checkbox',
+        checked: similarSameType,
+        onchange: e => { similarSameType = e.target.checked; loadSimilar(); },
+      });
+
+      const catLabel = data.target.category_label || (LANG === 'en' ? 'Base' : t('Базовая'));
+      const targetTags = (data.target.tags && data.target.tags.length) ? h('div', { class: 'paint-tags', style: 'margin-top:4px;' },
+        data.target.tags.map(tg => h('span', { class: 'chip-mini', style: `--tc:${tg.color}` }, tg.name))
+      ) : null;
+      const header = h('div', { class: 'similar-header' },
+        h('div', { class: 'row', style: 'justify-content:space-between; width:100%; align-items:center;' },
+          h('b', null, t('Похожие краски в хранилищах')),
+          h('span', { class: 'chip small-chip' }, catLabel)
+        ),
+        targetTags,
+        h('div', { class: 'row similar-filters', style: 'margin-top:6px; gap:16px;' },
+          h('label', { class: 'check small-check' }, inStockCheck, h('span', { class: 'small' }, t('Только в наличии'))),
+          h('label', { class: 'check small-check' }, sameTypeCheck, h('span', { class: 'small' }, t('Только того же типа')))
+        )
+      );
+
+      const matches = data.matches || [];
+      if (!matches.length) {
+        similarBox.replaceChildren(
+          header,
+          h('div', { class: 'muted small', style: 'margin-top:10px' }, t('Похожих красок не найдено в хранилищах.'))
+        );
+        return;
+      }
+
+      const list = h('div', { class: 'similar-list', style: 'margin-top:10px; display:flex; flex-direction:column; gap:8px;' },
+        matches.map(m => {
+          const splitCircle = h('span', {
+            class: 'split-swatch',
+            style: `background: linear-gradient(135deg, ${data.target.hex} 50%, ${m.hex} 50%);`,
+            title: `${data.target.name} (${data.target.hex}) ↔ ${m.name} (${m.hex})`,
+          });
+          const badgeClass = m.delta_e < 2.5 ? 'similar-badge good' : (m.delta_e < 5.0 ? 'similar-badge ok' : 'similar-badge');
+          const percLabel = (LANG === 'en' && m.perception.label_en) ? m.perception.label_en : m.perception.label;
+          const badge = h('span', { class: badgeClass }, `${percLabel} (ΔE ${m.delta_e})`);
+
+          const title = h('div', { class: 'similar-item-title' },
+            h('b', null, `${m.manufacturer} ${m.name}`),
+            m.code ? h('span', { class: 'muted small', style: 'margin-left:4px' }, m.code) : null
+          );
+
+          const tagChips = (m.tags && m.tags.length) ? h('div', { class: 'paint-tags', style: 'margin-top:2px;' },
+            m.tags.map(tg => h('span', { class: 'chip-mini', style: `--tc:${tg.color}` }, tg.name))
+          ) : null;
+
+          const locLine = h('div', { class: 'similar-item-loc small', style: 'margin-top:2px;' },
+            h('span', { class: 'muted' }, t('Вон там лежит: ')),
+            h('span', { style: 'font-weight:500' }, formatLocations(m))
+          );
+
+          const openBtn = h('a', {
+            href: `#/paint/${m.id}`,
+            class: 'btn small-btn ghost',
+            style: 'padding:4px 8px; min-height:30px; font-size:13px;',
+          }, t('Открыть'));
+
+          return h('div', { class: 'similar-item', style: 'display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line);' },
+            splitCircle,
+            h('div', { style: 'flex:1; min-width:0;' },
+              h('div', { class: 'row', style: 'align-items:center; gap:6px;' }, badge, title),
+              tagChips,
+              locLine
+            ),
+            openBtn
+          );
+        })
+      );
+
+      similarBox.replaceChildren(header, list);
+    } catch (err) {
+      similarBox.replaceChildren(
+        h('b', null, t('Не получилось найти')),
+        h('div', { class: 'muted small' }, explain(err))
+      );
+    }
+  }
+
+  function toggleSimilar() {
+    if (!similarBox) return;
+    if (!similarBox.hidden) {
+      similarBox.hidden = true;
+    } else {
+      loadSimilar();
+      similarBox.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
   // ---- add by photo (new paints only; optional part of the app)
   const photoBlock = isNew ? photoRecognizer({
     status: photo,
@@ -339,7 +483,8 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
         lookupOn ? h('div', { class: 'lookup-row' }, barcode, lookupBtn) : barcode)),
     lookupBox,
     h('div', { class: 'field' }, h('label', { for: 'f-hex' }, t('Цвет')),
-      h('div', { class: 'color-row' }, preview, hexText, picker, clearColor)),
+      h('div', { class: 'color-row' }, preview, hexText, picker, clearColor, similarBtn || '')),
+    similarBox || '',
     isNew
       ? h('div', { class: 'qty-row' },
         h('div', { class: 'field' }, h('label', { for: 'f-qty', title: t('0 — закончилась, но остаётся в каталоге') }, t('Банок')),
