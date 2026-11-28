@@ -267,6 +267,23 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     """,
     # 20 — a tag for oil paints and oil washes
     _add_oil_tag,
+    # Printed QR/NFC links contain the id. Keep existing ids and stop reusing deleted ones.
+    """
+    CREATE TABLE storage_new (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        nfc_tag           TEXT,
+        at_hand           INTEGER NOT NULL DEFAULT 0 CHECK (at_hand IN (0, 1)),
+        created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+        updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+        is_default        INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+        copies_storage_id INTEGER REFERENCES storage (id) ON DELETE SET NULL
+    );
+    INSERT INTO storage_new (id, nfc_tag, at_hand, created_at, updated_at, is_default, copies_storage_id)
+        SELECT id, nfc_tag, at_hand, created_at, updated_at, is_default, copies_storage_id FROM storage;
+    DROP TABLE storage;
+    ALTER TABLE storage_new RENAME TO storage;
+    CREATE UNIQUE INDEX storage_default_uq ON storage (is_default) WHERE is_default = 1;
+    """,
 ]
 
 SCHEMA_VERSION = BASELINE_VERSION + len(MIGRATIONS)

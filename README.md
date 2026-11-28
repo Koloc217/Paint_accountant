@@ -74,7 +74,9 @@ The same from the console: `python run.py --dump [file.zip]` and `python run.py 
 
 Autostart (systemd on Linux, Task Scheduler on Windows) and moving to another computer, step by step: [docs/autostart.md](docs/autostart.md). To move the whole app, copy the folder (and recreate `.venv` on the new machine).
 
-To change a storage's number in its link (`/#/storage/2` → `/#/storage/1`, e.g. to match a label you already printed), stop the app and run `python tools/storage_id.py` to list storages, then `python tools/storage_id.py 2 1`. If the number is taken, the two storages swap; pots and settings follow. A copy of the database is saved first.
+New storages receive increasing numbers. Deleting a storage leaves its number retired for future automatic assignment. On upgrade the counter starts at the highest number still in the database. Older deletions and numbers issued after a restored backup was taken are outside that database's history.
+
+To deliberately change a storage's number in its link (`/#/storage/2` → `/#/storage/1`, e.g. to match a label you already printed), stop the app and run `python tools/storage_id.py` to list storages, then `python tools/storage_id.py 2 1`. If the number is taken, the two storages swap; pots and settings follow. A copy of the database is saved first.
 
 ### Settings
 

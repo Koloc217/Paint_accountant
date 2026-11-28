@@ -49,3 +49,17 @@ def test_move_to_free_number(tmp_path):
     assert tool.renumber(conn, hand, 50) is False
     conn.close()
     assert _state(s)["Под рукой"] == (50, 1, "Коробка")
+
+
+def test_number_from_manual_renumbering_is_retired_after_deletion(tmp_path):
+    s, _, box = _setup(tmp_path)
+    conn = sqlite3.connect(s.db_path)
+    assert tool.renumber(conn, box, 50) is False
+    conn.close()
+
+    with TestClient(create_app(s)) as c:
+        assert c.delete("/api/storages/50").status_code == 204
+        new_box = c.post("/api/storages", json={"name": "Новая коробка"})
+        assert new_box.status_code == 201
+        assert new_box.json()["id"] > 50
+        assert c.get("/api/storages/50").status_code == 404

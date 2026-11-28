@@ -44,6 +44,10 @@ def renumber(conn: sqlite3.Connection, old: int, new: int) -> bool:
             move(temp, old)
         else:
             move(old, new)
+            # Updating a rowid directly does not advance SQLite's AUTOINCREMENT counter.
+            # The sequence table may be absent in a database from before this migration.
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").fetchone():
+                conn.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'storage'", (new,))
     problems = conn.execute("PRAGMA foreign_key_check").fetchall()
     if problems:
         raise SystemExit(f"Что-то не сошлось: {problems}")

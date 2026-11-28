@@ -5,9 +5,12 @@ from __future__ import annotations
 import sqlite3
 
 import pytest
+from fastapi.testclient import TestClient
 
 from paint_accountant import db
 from paint_accountant.__main__ import main
+from paint_accountant.app import create_app
+from paint_accountant.config import load_settings
 
 _UUID_RE = r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 
@@ -363,3 +366,33 @@ def test_a_tag_of_your_own_for_oil_is_left_alone(tmp_path):
     assert conn.execute("SELECT count(*) FROM tag").fetchone()[0] == len(db.STARTER_TAGS)
     conn.close()
 
+
+
+def test_storage_number_migration_preserves_box_links_and_retires_deleted_ids(tmp_path):
+    path = tmp_path / "paints.sqlite3"
+    conn = _baseline(path)
+    with conn:
+        conn.execute("INSERT INTO storage (id, nfc_tag) VALUES (12, 'Shelf QR')")
+        conn.execute("INSERT INTO storage_name VALUES (12, 'ru', 'Коробка'), (12, 'en', 'Box')")
+        conn.execute("UPDATE storage SET copies_storage_id = 12 WHERE id = 1")
+        conn.execute("INSERT INTO paint (id, name, manufacturer_id) VALUES (1, 'Black', 1)")
+        conn.execute("INSERT INTO paint_location VALUES (1, 12, 3)")
+    conn.close()
+
+    db.init_db(path)
+    conn = db.connect(path)
+    assert conn.execute("SELECT nfc_tag FROM storage WHERE id = 12").fetchone()[0] == "Shelf QR"
+    assert conn.execute("SELECT name FROM storage_name WHERE storage_id = 12 AND lang = 'en'").fetchone()[0] == "Box"
+    assert conn.execute("SELECT copies_storage_id FROM storage WHERE id = 1").fetchone()[0] == 12
+    assert conn.execute("SELECT quantity FROM paint_location WHERE storage_id = 12").fetchone()[0] == 3
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.close()
+
+    with TestClient(create_app(load_settings(data_dir=tmp_path))) as client:
+        assert client.get("/storage/12", follow_redirects=False).headers["location"] == "/#/storage/12"
+        assert client.get("/api/storages/12").json()["id"] == 12
+        assert client.delete("/api/storages/12").status_code == 204
+        created = client.post("/api/storages", json={"name": "New box"})
+        assert created.status_code == 201
+        assert created.json()["id"] == 13
+        assert client.get("/api/storages/12").status_code == 404
