@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 from fastapi.testclient import TestClient
 
+from paint_accountant import repository
 from paint_accountant.app import create_app
 from paint_accountant.config import load_settings
 
@@ -53,3 +57,27 @@ def test_empty_manufacturer_still_deletable(client):
     m = client.post("/api/manufacturers", json={"name": "Foo"}).json()
     assert m["paint_count"] == 0
     assert client.delete(f"/api/manufacturers/{m['id']}").status_code == 204
+
+
+def test_parallel_adds_keep_both_pots(client, monkeypatch):
+    paint = add(client, "Black")
+    start = Barrier(2)
+    original = repository._qty
+
+    def read_quantity(conn, *args):
+        assert conn.in_transaction, "stock must be read under the write transaction"
+        return original(conn, *args)
+
+    monkeypatch.setattr(repository, "_qty", read_quantity)
+
+    def add_one():
+        start.wait(timeout=5)
+        return client.post(f"/api/paints/{paint['id']}/add", json={"allow_duplicate": True})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(add_one) for _ in range(2)]
+        for request in requests:
+            response = request.result(timeout=10)
+            assert response.status_code == 200, response.text
+
+    assert client.get(f"/api/paints/{paint['id']}").json()["quantity"] == 3

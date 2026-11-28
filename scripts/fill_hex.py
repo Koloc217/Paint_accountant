@@ -791,14 +791,14 @@ def process_database(
     conn.row_factory = sqlite3.Row
 
     paints = conn.execute("""
-        SELECT p.id, m.name AS manufacturer, p.name, p.code, p.hex, p.barcode
+        SELECT p.uuid, m.name AS manufacturer, p.name, p.code, p.hex, p.barcode
         FROM paint p
         JOIN manufacturer m ON p.manufacturer_id = m.id
         ORDER BY m.name, p.name
     """).fetchall()
 
     stats_by_mfr: dict[str, dict[str, int]] = {}
-    to_update: list[tuple[str, int, str, str, str, str]] = []
+    to_update: list[tuple[str, str]] = []
     unmatched: list[dict[str, Any]] = []
 
     for row in paints:
@@ -807,7 +807,6 @@ def process_database(
         code = row["code"]
         current_hex = row["hex"]
         barcode = row["barcode"]
-        pid = row["id"]
 
         if mfr not in stats_by_mfr:
             stats_by_mfr[mfr] = {
@@ -841,7 +840,7 @@ def process_database(
                 stats_by_mfr[mfr]["matched_code"] += 1
             else:
                 stats_by_mfr[mfr]["matched_name"] += 1
-            to_update.append((hex_val, pid, mfr, name, code, method_str))
+            to_update.append((hex_val, row["uuid"]))
             if verbose:
                 print(f"  ✓ [{mfr}] '{name}' ({code or '—'}) -> {hex_val} via {method_str}")
         elif is_tech:
@@ -938,21 +937,24 @@ def process_database(
     else:
         if to_update:
             backup_path = db_path.with_name(f"{db_path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
-            conn.close()
-            shutil.copy2(db_path, backup_path)
+            dest = sqlite3.connect(backup_path)
+            try:
+                conn.backup(dest)
+                dest.execute("PRAGMA journal_mode = DELETE")
+            finally:
+                dest.close()
             print(f"Safety backup created: {backup_path}")
 
-            conn = sqlite3.connect(db_path)
             with conn:
-                for hex_val, pid, mfr, name, code, method_str in to_update:
-                    conn.execute(
-                        "UPDATE paint SET hex = ?, updated_at = datetime('now') WHERE id = ?",
-                        (hex_val, pid),
-                    )
-            conn.close()
-            print(f"Successfully updated {len(to_update)} paints with newly matched HEX colors in {db_path}!")
+                updated = conn.executemany(
+                    """UPDATE paint SET hex = ?, updated_at = datetime('now')
+                       WHERE uuid = ? AND (hex IS NULL OR trim(hex) = '')""",
+                    to_update,
+                ).rowcount
+            print(f"Successfully updated {updated} paints with newly matched HEX colors in {db_path}!")
         else:
             print("No empty HEX values required updating.")
+    conn.close()
 
 
 def process_csv(
