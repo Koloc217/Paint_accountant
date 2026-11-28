@@ -320,10 +320,11 @@ def update_storage(conn: sqlite3.Connection, storage_id: int, changes: dict) -> 
 def delete_storage(conn: sqlite3.Connection, storage_id: int) -> None:
     """Pots that were inside stay in the catalog, without a storage.
     The default storage can't be deleted — make another one default first."""
-    s = get_storage(conn, storage_id)
-    if s["is_default"]:
-        raise Conflict("the default storage can't be deleted; make another storage default first")
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        s = get_storage(conn, storage_id)
+        if s["is_default"]:
+            raise Conflict("the default storage can't be deleted; make another storage default first")
         for row in conn.execute(
             "SELECT paint_id, quantity FROM paint_location WHERE storage_id = ?", (storage_id,)
         ).fetchall():
@@ -910,21 +911,24 @@ def _add_pots(conn: sqlite3.Connection, paint_id: int, count: int, target: Any =
 
 def add_pots(conn: sqlite3.Connection, paint_id: int, count: int = 1, storage_id: Any = AUTO,
              allow_duplicate: bool = False) -> dict:
-    get_paint(conn, paint_id)
     with conn:
+        # sqlite3 doesn't start a transaction for SELECT. Lock before reading stock.
+        conn.execute("BEGIN IMMEDIATE")
+        get_paint(conn, paint_id)
         notice = _add_pots(conn, paint_id, count, storage_id, allow_duplicate)
         conn.execute("UPDATE paint SET updated_at = datetime('now') WHERE id = ?", (paint_id,))
-    return {"paint": get_paint(conn, paint_id), "notice": notice}
+        return {"paint": get_paint(conn, paint_id), "notice": notice}
 
 
 def remove_pots(conn: sqlite3.Connection, paint_id: int, count: int = 1, storage_id: Any = AUTO) -> dict:
     """Take pots away (used up). Without a storage: from the default storage first,
     then other "at hand" ones, then the rest. If an "at hand" storage runs out while
     pots are left elsewhere, the answer offers where to take one from."""
-    paint = get_paint(conn, paint_id)
-    if count > paint["quantity"]:
-        raise Conflict("there are fewer pots than that")
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        paint = get_paint(conn, paint_id)
+        if count > paint["quantity"]:
+            raise Conflict("there are fewer pots than that")
         taken: dict[Any, int] = {}
         if storage_id is AUTO:
             for loc in paint["locations"]:  # already ordered: default, at hand, others, no storage
@@ -942,45 +946,46 @@ def remove_pots(conn: sqlite3.Connection, paint_id: int, count: int = 1, storage
             taken[storage_id] = count
         conn.execute("UPDATE paint SET updated_at = datetime('now') WHERE id = ?", (paint_id,))
 
-    paint = get_paint(conn, paint_id)
-    refill_from = []
-    emptied_hand = [sid for sid in taken if sid is not None and _storage_brief(conn, sid)["at_hand"]
-                    and _qty(conn, paint_id, sid) == 0]
-    if emptied_hand:
-        refill_from = [loc for loc in paint["locations"] if not (loc["storage"] and loc["storage"]["at_hand"])]
-    return {
-        "paint": paint,
-        "notice": {
-            "action": "removed",
-            "taken": [{"storage": _storage_brief(conn, sid), "count": n} for sid, n in taken.items()],
-            "emptied": [_storage_brief(conn, sid) for sid in emptied_hand],
-            "refill_from": refill_from,
-        },
-    }
+        paint = get_paint(conn, paint_id)
+        refill_from = []
+        emptied_hand = [sid for sid in taken if sid is not None and _storage_brief(conn, sid)["at_hand"]
+                        and _qty(conn, paint_id, sid) == 0]
+        if emptied_hand:
+            refill_from = [loc for loc in paint["locations"] if not (loc["storage"] and loc["storage"]["at_hand"])]
+        return {
+            "paint": paint,
+            "notice": {
+                "action": "removed",
+                "taken": [{"storage": _storage_brief(conn, sid), "count": n} for sid, n in taken.items()],
+                "emptied": [_storage_brief(conn, sid) for sid in emptied_hand],
+                "refill_from": refill_from,
+            },
+        }
 
 
 def move_pots(conn: sqlite3.Connection, paint_id: int, from_storage_id: int | None,
               to_storage_id: int | None, count: int = 1) -> dict:
     """Move pots between storages as asked — the copies rule doesn't apply here."""
-    get_paint(conn, paint_id)
-    if from_storage_id == to_storage_id:
-        raise InvalidReference("from and to are the same")
-    _check_refs(conn, to_storage_id, None)
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        get_paint(conn, paint_id)
+        if from_storage_id == to_storage_id:
+            raise InvalidReference("from and to are the same")
+        _check_refs(conn, to_storage_id, None)
         if _qty(conn, paint_id, from_storage_id) < count:
             raise Conflict("not enough pots in that storage")
         _change(conn, paint_id, from_storage_id, -count)
         _change(conn, paint_id, to_storage_id, +count)
         conn.execute("UPDATE paint SET updated_at = datetime('now') WHERE id = ?", (paint_id,))
-    return {
-        "paint": get_paint(conn, paint_id),
-        "notice": {
-            "action": "moved",
-            "from": _storage_brief(conn, from_storage_id),
-            "to": _storage_brief(conn, to_storage_id),
-            "count": count,
-        },
-    }
+        return {
+            "paint": get_paint(conn, paint_id),
+            "notice": {
+                "action": "moved",
+                "from": _storage_brief(conn, from_storage_id),
+                "to": _storage_brief(conn, to_storage_id),
+                "count": count,
+            },
+        }
 
 
 # ---------- several paints at once ----------
@@ -1001,13 +1006,13 @@ def bulk_paints(conn: sqlite3.Connection, paint_ids: list[int], action: str, *,
     if not ids:
         raise InvalidReference("no paints given")
     marks = ",".join("?" * len(ids))
-    found = {r[0] for r in conn.execute(f"SELECT id FROM paint WHERE id IN ({marks})", ids)}
-    missing = [i for i in ids if i not in found]
-    if missing:
-        raise NotFound(f"paints not found: {missing}")
-
     changed: set[int] = set()
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        found = {r[0] for r in conn.execute(f"SELECT id FROM paint WHERE id IN ({marks})", ids)}
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise NotFound(f"paints not found: {missing}")
         if action == "move":
             _check_refs(conn, to_storage_id, None)
             if from_storage_id is not ALL:
@@ -1127,9 +1132,10 @@ def merge_paints(conn: sqlite3.Connection, keep_id: int, from_id: int, barcode: 
         raise InvalidReference("can't merge a paint with itself")
     if barcode not in ("keep", "from"):
         raise InvalidReference("barcode must be 'keep' or 'from'")
-    keep = get_paint(conn, keep_id)
-    other = get_paint(conn, from_id)
     with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        keep = get_paint(conn, keep_id)
+        other = get_paint(conn, from_id)
         for loc in other["locations"]:
             _change(conn, keep_id, loc["storage"]["id"] if loc["storage"] else None, loc["quantity"])
         tag_ids = {t["id"] for t in keep["tags"]} | {t["id"] for t in other["tags"]}

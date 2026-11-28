@@ -228,3 +228,25 @@ def test_command_line_dump_and_restore(client, tmp_path, capsys):
     assert "Restored: 3 paints" in capsys.readouterr().out
     with _client(dest) as other:
         assert len(other.get("/api/paints").json()) == 3
+
+
+def test_restore_leaves_live_catalog_intact_if_validation_cannot_read_snapshot(client, tmp_path, monkeypatch):
+    _fill(client)
+    before = client.get("/api/paints").json()
+    with _client(tmp_path / "other") as other:
+        dump = other.get("/api/backup/dump").content
+
+    original = backup.repo.list_paints
+    live_path = client.app.state.settings.db_path
+
+    def fail_to_read_snapshot(conn, *args, **kwargs):
+        path = conn.execute("PRAGMA database_list").fetchone()[2]
+        if path != str(live_path):
+            raise sqlite3.OperationalError("snapshot could not be read")
+        return original(conn, *args, **kwargs)
+
+    monkeypatch.setattr(backup.repo, "list_paints", fail_to_read_snapshot)
+    response = client.post("/api/backup/restore", content=dump)
+    assert response.status_code == 422, response.text
+    assert client.get("/api/paints").json() == before
+    assert not list(live_path.parent.glob("*.before-restore-*"))

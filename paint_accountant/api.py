@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import sqlite3
 from dataclasses import replace
+from threading import Lock
 from typing import Iterator, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from starlette.concurrency import run_in_threadpool
+
+from scripts import fill_hex
 
 from . import repository as repo
 from . import __version__, backup, export, lookup, recognition
@@ -41,6 +45,8 @@ from .schemas import (
 )
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
+_fill_hex_lock = Lock()
 
 
 def get_conn(request: Request) -> Iterator[sqlite3.Connection]:
@@ -110,6 +116,26 @@ def set_language(body: LanguageIn, request: Request) -> dict:
     request.app.state.language = body.language
     return {"language": body.language, "config_file": str(settings.config_file),
             "overridden_by_env": bool(os.environ.get("PAINT_LANGUAGE"))}
+
+
+@router.post("/settings/fill-hex", tags=["system"])
+def fill_missing_hex(request: Request) -> dict[str, int]:
+    """Run the existing color enrichment on the configured catalog."""
+    if not _fill_hex_lock.acquire(blocking=False):
+        raise HTTPException(409, "color matching is already running")
+    try:
+        settings = request.app.state.settings
+        catalog = fill_hex.UnifiedPaintCatalog(settings.data_dir / "cache" / "unified-catalogs")
+        catalog.load_all_sources()
+        updated = fill_hex.process_database(
+            settings.db_path, catalog, unmatched_file=settings.data_dir / "unmatched_paints.csv",
+        )
+        return {"updated": updated}
+    except (OSError, sqlite3.Error) as exc:
+        logger.exception("Color matching failed")
+        raise HTTPException(500, "color matching failed") from exc
+    finally:
+        _fill_hex_lock.release()
 
 
 @router.put("/settings/lookup", tags=["system"])

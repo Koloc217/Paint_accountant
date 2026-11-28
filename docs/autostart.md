@@ -178,12 +178,13 @@ Start-ScheduledTask -TaskName "Paint Accountant"
 1. On the old computer: **⚙ Settings → Backup → ⬇ Full backup (.zip)**, or in a console
    `python run.py --dump`.
 2. On the new one: install the app following the README, start it and open
-   **⚙ Settings → Restore from a backup…**, or in a console
+   **⚙ Settings → Backup → Restore from a backup…**, or in a console
    `python run.py --restore paint-accountant-YYYY-MM-DD.zip`.
 
-The backup holds all paints, storages, tags, manufacturers and the login password
-(if one was set). Before replacing, the new computer's current database is saved in the
-`data/` folder as `paints.before-restore-<date>.sqlite3`.
+The backup holds all paints, storages, tags, manufacturers and the login password hash
+(if one was set). The app validates the backup before replacing the catalog and saves
+the previous database in the configured data folder as `paints.before-restore-<timestamp>.sqlite3`.
+Copy `config.ini` separately if you also want to migrate file-based settings such as the port or interface language.
 
 The links in QR labels contain the computer's address. If the new computer has a different
 address on the network, reprint the labels (**QR labels**) or reserve the old address for

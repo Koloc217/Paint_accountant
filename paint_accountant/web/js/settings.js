@@ -116,6 +116,27 @@ function backupPanel() {
         h('code', null, t('python run.py --restore копия.zip')))));
 }
 
+function colorsPanel() {
+  const run = h('button', { type: 'button', class: 'btn' }, t('Подобрать HEX'));
+  const status = h('div', { class: 'hint', role: 'status' });
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    status.textContent = t('Подбор цветов…');
+    try {
+      const { updated } = await api('POST', '/settings/fill-hex');
+      status.textContent = updated ? t('Обновлено цветов: {0}', updated) : t('Новых совпадений нет');
+    } catch (err) {
+      status.textContent = explain(err);
+    } finally {
+      run.disabled = false;
+    }
+  });
+  return h('div', { class: 'panel form' },
+    h('div', { class: 'field' }, run,
+      h('div', { class: 'hint' }, t('Заполняет пустые HEX по справочникам. Первый запуск может занять несколько минут.')),
+      status));
+}
+
 export async function viewSettings(mount) {
   const [state, info] = await Promise.all([api('GET', '/auth'), api('GET', '/info').catch(() => ({}))]);
   const touch = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
@@ -254,6 +275,7 @@ export async function viewSettings(mount) {
     pageHead(t('Настройки')),
     h('h2', null, t('Язык')), language,
     h('h2', null, t('Резервная копия')), backupPanel(),
+    h('h2', null, t('Цвета красок')), colorsPanel(),
     h('h2', null, t('Поиск штрихкода в интернете')), lookupPanel,
     h('h2', null, t('На этом устройстве')), device,
     h('h2', null, t('Вход по паролю')), signIn,

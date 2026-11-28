@@ -35,6 +35,19 @@ from .db import BASELINE_VERSION, SCHEMA_VERSION, connect, init_db, too_old
 DB_NAME = "paints.sqlite3"
 MANIFEST = "manifest.json"
 MAX_DUMP_BYTES = 100 * 1024 * 1024  # a catalog is a few MB
+_CATALOG_TABLES = ("paint", "storage", "manufacturer", "tag")
+_REQUIRED_COLUMNS = {
+    "manufacturer": "id name created_at",
+    "storage": "id nfc_tag at_hand created_at updated_at is_default copies_storage_id",
+    "storage_name": "storage_id lang name",
+    "paint": "id uuid name manufacturer_id code barcode hex created_at updated_at",
+    "paint_location": "paint_id storage_id quantity",
+    "tag": "id color",
+    "tag_name": "tag_id lang name",
+    "paint_tag": "paint_id tag_id",
+    "tag_keyword": "keyword tag_id",
+    "setting": "key value",
+}
 
 # ======================= CSV =======================
 
@@ -87,7 +100,7 @@ def make_dump(settings: Settings) -> bytes:
             dest.execute("PRAGMA journal_mode = DELETE")  # a single self-contained file
             version = dest.execute("PRAGMA user_version").fetchone()[0]
             counts = {t: dest.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-                      for t in ("paint", "storage", "manufacturer", "tag")}
+                      for t in _CATALOG_TABLES}
         finally:
             dest.close()
             src.close()
@@ -131,6 +144,22 @@ def _check_db(path: Path) -> dict:
     return {"schema_version": version}
 
 
+def _validate_catalog(conn: sqlite3.Connection) -> dict[str, int]:
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for table, required in _REQUIRED_COLUMNS.items():
+        if table not in tables:
+            raise BadDump(f"the dump is missing the {table} table")
+        columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        missing = set(required.split()) - columns
+        if missing:
+            raise BadDump(f"the dump is missing columns in {table}: {', '.join(sorted(missing))}")
+    if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise BadDump("the database in the dump has broken references")
+    repo.list_paints(conn)
+    return {table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in _CATALOG_TABLES}
+
+
 def _unpack(data: bytes, into: Path) -> Path:
     """The database file from a .zip dump or a bare .sqlite3 file. Nothing else is taken out."""
     db = into / DB_NAME
@@ -147,7 +176,10 @@ def _unpack(data: bytes, into: Path) -> Path:
             raise BadDump(f"no {DB_NAME} inside the archive — not a Paint Accountant dump")
         if z.getinfo(DB_NAME).file_size > MAX_DUMP_BYTES:
             raise BadDump("the archive is too big")
-        db.write_bytes(z.read(DB_NAME))
+        try:
+            db.write_bytes(z.read(DB_NAME))
+        except (zipfile.BadZipFile, RuntimeError) as exc:
+            raise BadDump("can't read the database from the archive") from exc
         return db
 
 
@@ -158,24 +190,32 @@ def restore_dump(settings: Settings, data: bytes) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         new_db = _unpack(data, Path(tmp))
         info = _check_db(new_db)
-        init_db(new_db)  # a dump of an earlier schema is brought up to this app's, in the temp copy
-
-        live = connect(settings.db_path)
         try:
-            saved = settings.db_path.with_name(f"{settings.db_path.stem}.before-restore-{stamp}{settings.db_path.suffix}")
-            keep = sqlite3.connect(saved)
+            init_db(new_db)  # migrate older schemas in the temporary copy
+        except (sqlite3.DatabaseError, RuntimeError) as exc:
+            raise BadDump("can't upgrade the database in the dump") from exc
+
+        src = connect(new_db)
+        try:
             try:
-                live.backup(keep)
-            finally:
-                keep.close()
-            src = sqlite3.connect(new_db)
+                counts = _validate_catalog(src)
+            except sqlite3.DatabaseError as exc:
+                raise BadDump("can't read the catalog in the dump") from exc
+
+            live = connect(settings.db_path)
             try:
-                src.backup(live)  # page by page into the open database: other connections see it at once
+                saved = settings.db_path.with_name(
+                    f"{settings.db_path.stem}.before-restore-{stamp}{settings.db_path.suffix}"
+                )
+                keep = sqlite3.connect(saved)
+                try:
+                    live.backup(keep)
+                finally:
+                    keep.close()
+                src.backup(live)
             finally:
-                src.close()
-            counts = {t: live.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-                      for t in ("paint", "storage", "manufacturer", "tag")}
+                live.close()
         finally:
-            live.close()
+            src.close()
 
     return {"restored": True, "from_schema": info["schema_version"], "counts": counts, "previous": saved.name}
