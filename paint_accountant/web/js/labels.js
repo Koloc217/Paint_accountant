@@ -60,10 +60,13 @@ async function labelsImage(items, size) {
     if (line) lines.push(line);
     return lines;
   };
-  const texts = items.map(it => wrap(it.name));
+  const texts = items.map(it => it.name ? wrap(it.name) : []);
   const rows = [];
   for (let i = 0; i < items.length; i += cols) rows.push(texts.slice(i, i + cols));
-  const rowH = rows.map(r => padY * 2 + qr + gap + Math.max(...r.map(l => l.length)) * lineMm);
+  const rowH = rows.map(row => {
+    const lineCount = Math.max(...row.map(lines => lines.length));
+    return padY * 2 + qr + (lineCount ? gap + lineCount * lineMm : 0);
+  });
 
   const canvas = document.createElement('canvas');
   canvas.width = px(w * cols) + 2;
@@ -165,6 +168,7 @@ export async function viewLabels(mount, preselected) {
   const chosen = new Set(preselected ? preselected.filter(id => storages.some(s => s.id === id)) : storages.map(s => s.id));
   let size = getLabelSize();
 
+  const qrOnly = h('input', { type: 'checkbox' });
   const sheet = h('div', { class: 'label-sheet' });
   const drawSheet = () => {
     sheet.className = `label-sheet size-${size}`;
@@ -172,11 +176,12 @@ export async function viewLabels(mount, preselected) {
     sheet.replaceChildren(...(picked.length
       ? picked.map(s => h('div', { class: 'qr-label' },
         qrImg(storageLink(info, s.id), 'qr-label-code'),
-        h('div', { class: 'qr-label-name' }, s.name)))
+        qrOnly.checked ? null : h('div', { class: 'qr-label-name' }, s.name)))
       : [h('div', { class: 'empty no-print' }, t('Отметьте хранилища, для которых нужны метки'))]));
     count.textContent = picked.length ? t('Меток: {0}', picked.length) : '';
   };
 
+  qrOnly.addEventListener('change', drawSheet);
   const count = h('span', { class: 'muted small' });
   const checks = storages.map(s => {
     const box = h('input', { type: 'checkbox', checked: chosen.has(s.id) });
@@ -217,11 +222,12 @@ export async function viewLabels(mount, preselected) {
       pageHead(t('QR-метки'), '#/storages'),
       h('div', { class: 'panel' },
         h('div', { class: 'field' }, h('label', null, t('Ширина метки')), seg),
+        h('label', { class: 'check' }, qrOnly, t('Только QR')),
         h('div', { class: 'field' },
           h('label', null, t('Хранилища '), h('span', { class: 'label-picks' }, all, none)),
           h('div', { class: 'label-checks' }, checks)),
         h('div', { class: 'row', style: 'align-items:center' }, printBtn,
-          saveImageButton(() => storages.filter(s => chosen.has(s.id)).map(s => ({ name: s.name, link: storageLink(info, s.id) })),
+          saveImageButton(() => storages.filter(s => chosen.has(s.id)).map(s => ({ name: qrOnly.checked ? '' : s.name, link: storageLink(info, s.id) })),
             () => size, () => (chosen.size === 1 ? `qr-${storages.find(s => chosen.has(s.id)).name}` : 'qr-labels')),
           count)),
       h('p', { class: 'muted small' },

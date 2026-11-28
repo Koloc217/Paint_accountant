@@ -352,6 +352,7 @@ const EN = {
   "Не выбрано ни одного хранилища": "No storages selected",
   "QR-метки": "QR labels",
   "Ширина метки": "Label width",
+  "Только QR": "QR only",
   "Хранилища ": "Storages ",
   "Метки ведут на адрес ": "Labels point to ",
   ". Если у компьютера сменится IP, напечатанные метки перестанут открываться — ": ". If the computer's IP changes, printed labels will stop working — ",
