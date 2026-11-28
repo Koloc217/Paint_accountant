@@ -2,9 +2,9 @@
 
 A self-hosted catalog for miniature paints: what you own, how many pots, and which box they're in.
 
-Runs on any machine in your home network — Linux (x86_64 or ARM64, including Raspberry Pi) or Windows — with a web UI for your phone and a Telegram bot for adding paints by photo from anywhere.
+Runs on any machine in your home network — Linux (x86_64 or ARM64, including Raspberry Pi) or Windows — with a web UI for your phone, including photo-based paint entry.
 
-> **Status:** in use, still growing. Catalog, web UI, QR labels for storages, adding paints by photo, online barcode lookup, color enrichment script, export and backup work. Not done yet: the Telegram bot, built-in UI import of paint datasets, HTTPS. See [plans.md](plans.md) (in Russian) for the spec and roadmap.
+> **Status:** in use, still growing. Catalog, web UI, QR labels for storages, adding paints by photo, online barcode lookup, color enrichment, export and backup work. Not done yet: the Telegram bot, built-in UI import of paint datasets, HTTPS. See [plans.md](plans.md) (in Russian) for the spec and roadmap.
 
 ## Quick start
 
@@ -49,22 +49,26 @@ API: `GET /api/export/paints.md?level=short|full&lang=ru|en&download=true`, with
 
 ### Filling missing HEX colors (`scripts/fill_hex.py`)
 
-If you added paints without HEX color codes (or imported them by barcode/photo), you can fill in missing colors automatically from community miniature paint catalogs (`Arcturus5404/miniature-paints`, `WarHub/warhub-catalog`, `ArturSkowronski/minipainter`, `PauloSalum/paint-equivalents`, plus curated boxed sets):
+If you added paints without HEX color codes (or imported them by barcode/photo), you can fill in missing colors automatically from community miniature paint catalogs (`Arcturus5404/miniature-paints`, `WarHub/warhub-catalog`, `ArturSkowronski/minipainter`, `PauloSalum/paint-equivalents`, plus curated boxed sets).
+
+Open **Settings → Paint colors → Match HEX colors**. The app uses the configured data folder for the catalog cache and `unmatched_paints.csv`. The first run downloads the source catalogs and may take a few minutes. The result shows how many colors were filled.
+
+You can also run it from the command line:
 
 ```bash
 python scripts/fill_hex.py --dry-run   # preview matches and statistics without modifying the database
-python scripts/fill_hex.py             # fill missing HEX codes (creates a .bak copy of paints.sqlite3 first)
+python scripts/fill_hex.py             # fill missing HEX codes
 ```
 
-The script matches paints in four passes: exact barcode (EAN/UPC), normalized product code, cleaned name, and fuzzy name similarity (`--threshold`, default `0.82`), while skipping technical auxiliaries (thinners, varnishes, mediums, cleaners). Unmatched and technical items are written to `unmatched_paints.csv`. It can also enrich an exported CSV file directly (`--csv paints-YYYY-MM-DD.csv`).
+The script matches paints in four passes: exact barcode (EAN/UPC), normalized product code, cleaned name, and fuzzy name similarity (`--threshold`, default `0.82`), while skipping technical auxiliaries (thinners, varnishes, mediums, cleaners). Unmatched and technical items are written to `unmatched_paints.csv`. Before writing colors to the database, the script creates a consistent `paints.sqlite3.bak-<timestamp>` copy next to it, including committed changes in the SQLite WAL. Existing HEX values are preserved. To enrich an exported CSV directly, use the English comma-separated export with `--csv paints-YYYY-MM-DD.csv`.
 
 ### Backup and moving to another machine
 
 **⚙ Settings → Backup** has three buttons:
 
 - **⬇ Paint list (CSV)** — every paint sorted by manufacturer and name, with the color (hex) when set, pots, where they are, tags and barcode. UTF-8 with BOM; `;` as separator in Russian, `,` in English, so Excel opens it correctly in either locale. For reading only — it can't be imported back.
-- **⬇ Full backup (.zip)** — the whole database (paints, storages, tags, manufacturers, settings including the sign-in password), consistent even while the app is running.
-- **Restore from a backup…** — replaces the catalog with a `.zip` made here or on another machine. The current database is kept as `data/paints.before-restore-<date>.sqlite3`; a dump from an older app version is upgraded on the way in, one from a newer version is refused.
+- **⬇ Full backup (.zip)** — the whole database (paints, storages, tags, manufacturers, settings including the sign-in password hash), consistent even while the app is running.
+- **Restore from a backup…** — replaces the catalog with a `.zip` made here or on another machine. Supported older schemas are upgraded in a temporary copy. The app checks the schema, foreign key references and catalog readability before replacing the live database. Newer schemas are refused. On restore, the previous database is saved in the configured data folder as `paints.before-restore-<timestamp>.sqlite3`.
 
 The same from the console: `python run.py --dump [file.zip]` and `python run.py --restore file.zip`. Copying the `data/` folder while the app is stopped works too.
 
@@ -129,7 +133,7 @@ pytest
 
 ## Web UI
 
-- **Paints** — list with color swatches, search (every word you type is looked for in the name, manufacturer, code, barcode and tags: `vallejo black`, `70950`), filters by storage, manufacturer, tags, "at hand" and stock, plus **🏷 No tags** for what hasn't been sorted into tags yet; quick +/− for the number of pots; add, edit, delete; manufacturer picked from a list, a new one can be added right in the form. When adding a batch, **+ next** saves the current paint, keeps the manufacturer, storage and tags, and immediately opens the camera (on a phone) or focuses the name field for the next pot. **Select** switches to multi-select mode to move pots across storages or add/remove tags on several paints in one transaction
+- **Paints** — list with color swatches, search (every word you type is looked for in the name, manufacturer, code, barcode and tags: `vallejo black`, `70950`), filters by storage, manufacturer, tags, "at hand" and stock, plus **No tags** for what hasn't been sorted into tags yet; quick +/− for the number of pots; add, edit, delete; manufacturer picked from a list, a new one can be added right in the form. When adding a batch, **+ next** saves the current paint, keeps the manufacturer, storage and tags, and immediately opens the camera (on a phone) or focuses the name field for the next pot. **Select** switches to multi-select mode to move pots across storages or add/remove tags on several paints in one transaction
 - **List / Table & Sorting** — sort the paint list by manufacturer, name, most pots, fewest pots, or recently added (the sort order is kept when resetting filters, and can be remembered across reloads per device in **⚙ Settings**). On a wide (PC) screen the list can also be switched to a table (name, manufacturer, code, where the pots lie, tags and pots; click Name, Manufacturer or Pots headers to sort). On a phone the list is always used; in the table the number of pots is read-only
 - **Storages** — boxes and drawers with paint and pot counts, search by name/tag and sorting (default order, most/fewest paints or pots); a storage page has its own search, filters and bulk actions, with +/− working in that storage; each storage has a short link `http://<address>:8642/storage/<id>` and its QR code; **🖨 QR labels** makes a printable sheet of labels (pick storages, 3 / 4 / 5.5 cm wide, cut lines) or saves it as a PNG at 300 dpi, so it prints at the chosen size; ✎ next to a storage's name renames it — the phone's camera opens the storage from the label. The address is the computer's LAN IP, so reserve it in your router (DHCP reservation) before printing
 - **Where pots lie** — a paint can be in several storages at once ("At hand 1, Box 2"), and any storage can hold several pots of a paint. When adding you pick a storage (the **default** one is preselected; on a new database it's “At hand”). Adding a second pot of a paint to an **"at hand"** storage asks first: put it there anyway, or into another storage (each storage can name one to suggest). Adding a paint that already lies elsewhere warns about it; when "at hand" runs out, the app offers to take a pot from where it's left. The paint list shows the total over all storages
@@ -147,7 +151,7 @@ No build step and no external libraries — plain HTML, CSS and JavaScript in `p
 | GET / PATCH / DELETE | `/api/paints/{id}` | read, change (name, manufacturer, code, barcode, color, tags), delete a paint |
 | GET | `/api/paints/by-uuid/{uuid}` | read a paint by its permanent `uuid` |
 | POST | `/api/paints/{id}/add` | add pots: `{"count": 1}` to the default storage, `{"storage_id": N}` there; a second pot in an "at hand" storage needs `"allow_duplicate": true`, else 409 `duplicate_at_hand` with a suggested storage |
-| POST | `/api/paints/{id}/remove` | a pot is used up: from the default storage first, then "at hand" storages, or from `storage_id` |
+| POST | `/api/paints/{id}/remove` | a pot is used up: from the default storage first, then other "at hand" storages, then remaining locations, or directly from `storage_id` when provided |
 | POST | `/api/paints/{id}/move` | `{"from_storage_id", "to_storage_id", "count"}` |
 | POST | `/api/paints/bulk` | several paints at once: `{"paint_ids": […], "action": "move" \| "add_tags" \| "remove_tags", …}`, all or nothing |
 | POST | `/api/paints/{id}/merge` | fold a duplicate into this paint: `{"from_id": N, "barcode": "keep"\|"from"}` — its pots and tags move here, the duplicate is deleted (with its uuid) |
@@ -159,6 +163,7 @@ No build step and no external libraries — plain HTML, CSS and JavaScript in `p
 | PATCH / DELETE | `/api/tags/{id}` | `{"name": …, "lang": "en"}` renames in one language, `name` alone — in all |
 | GET | `/api/recognize` | whether photo recognition is installed |
 | POST | `/api/recognize` | send a photo as the body (`Content-Type: image/jpeg`); returns label text, barcodes, form suggestions and matching paints; `?barcode_only=true` skips text (for live camera frames) |
+| POST | `/api/settings/fill-hex` | fill missing HEX values using the configured catalog; returns `{"updated": N}`. Returns `409` if matching is already running |
 | PUT | `/api/settings/language` | `{"language": "auto" \| "ru" \| "en"}` — saved into `config.ini` |
 | PUT | `/api/settings/lookup` | `{"enabled": …, "proxy": …, "interface": …}` — only what is given changes, an empty proxy or interface clears it; saved into `config.ini` |
 | POST | `/api/settings/lookup/check` | `{"proxy": …, "interface": …}` or `{}` for the saved route: opens the connection to UPCitemdb and closes it, so it costs no request |
@@ -176,7 +181,7 @@ No build step and no external libraries — plain HTML, CSS and JavaScript in `p
 | GET | `/api/info` | app version, this machine's address in the network, interface language, and online lookup status/route |
 | GET | `/api/health` | status and schema version |
 
-Every paint has two ids. `id` is a short number for this app's pages and API calls. `uuid` is given once when the paint is added and never changes, even when the database is rebuilt or merged: other apps (a project tracker, a script) should keep the `uuid` and look paints up by it.
+Every paint has two ids. `id` is a short number for this app's pages and API calls. `uuid` is assigned when a paint is added and stays fixed for that record. Other apps can store it and look the paint up by UUID. A merge keeps the destination paint's UUID and deletes the source record. Requests for the deleted UUID return `404`.
 
 When a new version changes the database schema, the old file is copied first, next to it: `paints.before-v15.sqlite3` is the database as it was at schema 15. Delete these copies once the new version works for you. A database or a backup from before schema 15 can't be opened directly: start the app once as it was at commit `0ee8e28` (`git checkout 0ee8e28`) to bring it to schema 15, then update again.
 

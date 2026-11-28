@@ -781,8 +781,8 @@ def process_database(
     threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
     unmatched_file: Path = DEFAULT_UNMATCHED_CSV,
     verbose: bool = False,
-) -> None:
-    """Match paints from SQLite database and fill missing HEX codes."""
+) -> int:
+    """Fill missing HEX codes and return the number written to the database."""
     if not db_path.is_file():
         raise SystemExit(f"Database file not found: {db_path}")
 
@@ -931,6 +931,7 @@ def process_database(
 
     print(f"\nUnmatched / Technical items saved ({len(unmatched)}): {unmatched_file}")
 
+    updated = 0
     if dry_run:
         print(f"\n[DRY-RUN] Preview complete. {len(to_update)} new HEX codes would be saved into database.")
         print("[DRY-RUN] Database was NOT modified.")
@@ -955,6 +956,7 @@ def process_database(
         else:
             print("No empty HEX values required updating.")
     conn.close()
+    return updated
 
 
 def process_csv(

@@ -27,3 +27,31 @@ def test_fill_hex_backs_up_wal_and_keeps_concurrent_manual_color(tmp_path):
         assert snapshot.execute("SELECT name, hex FROM paint ORDER BY name").fetchall() == [
             ("Automatic", None), ("Manual", "#112233"),
         ]
+
+
+def test_settings_runs_color_matching_for_configured_catalog(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from paint_accountant.app import create_app
+    from paint_accountant.config import load_settings
+    from scripts.fill_hex import UnifiedPaintCatalog
+
+    def load_catalog(catalog):
+        assert catalog.cache_dir == tmp_path / "cache" / "unified-catalogs"
+        catalog.add_record("Citadel", "Abaddon Black", hex_color="#112233")
+
+    monkeypatch.setattr(UnifiedPaintCatalog, "load_all_sources", load_catalog)
+    with TestClient(create_app(load_settings(data_dir=tmp_path))) as client:
+        paint = client.post("/api/paints", json={
+            "name": "Abaddon Black", "manufacturer": "Citadel",
+        })
+        assert paint.status_code == 201
+        paint_id = paint.json()["id"]
+
+        result = client.post("/api/settings/fill-hex")
+        assert result.status_code == 200
+        assert result.json() == {"updated": 1}
+        assert client.get(f"/api/paints/{paint_id}").json()["hex"] == "#112233"
+        assert client.post("/api/settings/fill-hex").json() == {"updated": 0}
+
+    assert (tmp_path / "unmatched_paints.csv").is_file()

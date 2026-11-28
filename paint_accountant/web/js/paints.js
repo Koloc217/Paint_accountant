@@ -260,7 +260,7 @@ export function paintBrowser({ f, storageId = null, tags, storages, makers, empt
   sortSel.value = f.sort;
 
   // "no tags" and a tag are opposites: turning one on turns the other off
-  const noTagsChip = toggleChip(t('🏷 Без тегов'), {
+  const noTagsChip = toggleChip(t('Без тегов'), {
     plain: true,
     pressed: f.noTags,
     onToggle: v => { f.noTags = v; if (v && f.tags.size) { f.tags.clear(); render(); } else refresh(); },
