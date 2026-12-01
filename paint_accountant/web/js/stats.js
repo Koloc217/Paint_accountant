@@ -64,6 +64,7 @@ export async function viewStats(mount) {
 
   const tags = d.tags.length ? section(t('По тегам'), bars(d.tags, {
     value: x => x.paints, label: x => x.name, color: x => x.color,
+    href: x => paintsHref({ tag_id: x.id }),
   })) : null;
 
   // Color palette / spectrum / wheel (Base vs Metallics)

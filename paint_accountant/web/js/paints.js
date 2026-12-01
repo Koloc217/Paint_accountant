@@ -451,9 +451,11 @@ export async function viewPaints(mount, query) {
     const stock = params.get('in_stock');
     const palette = params.get('palette');
     const colorGroup = params.get('color_group');
+    const tagIds = new Set(params.getAll('tag_id'));
     f = {
       ...newFilters(),
       sort: filters.sort,
+      tags: new Set(tags.filter(tag => tagIds.has(String(tag.id))).map(tag => tag.id)),
       stock: stock === 'true' ? 'in' : stock === 'false' ? 'out' : '',
       noTags: params.get('no_tags') === 'true',
       noColor: params.get('no_color') === 'true',
