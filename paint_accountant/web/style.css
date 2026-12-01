@@ -1033,6 +1033,7 @@ a.stat-tile:hover, a.stat-tile:focus-visible { border-color: var(--accent); }
   background: var(--surface-2);
 }
 .paint-heatmap td a {
+  --heat: 0%;
   display: grid;
   min-height: 34px;
   place-items: center;
@@ -1059,6 +1060,9 @@ a.stat-tile:hover, a.stat-tile:focus-visible { border-color: var(--accent); }
   background: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 25%), var(--surface-2);
 }
 .shade-point {
+  --x: 50%;
+  --y: 50%;
+  --shade: var(--muted);
   position: absolute;
   top: var(--y);
   left: var(--x);
