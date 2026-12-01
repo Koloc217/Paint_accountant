@@ -53,7 +53,7 @@ export async function viewStats(mount) {
   }) : null;
   const repeats = section(t('Несколько банок одной краски'),
     rep.paints
-      ? h('p', { class: 'muted small', style: 'margin:0 0 10px' }, t('{0} с несколькими банками, лишних банок: {1}. В нескольких хранилищах сразу: {2}.', countPaints(rep.paints), rep.extra_pots, rep.spread))
+      ? h('p', { class: 'muted small', style: 'margin:0 0 10px' }, t('{0} с несколькими банками, лишних банок: {1}. В нескольких местах: {2}.', countPaints(rep.paints), rep.extra_pots, rep.spread))
       : h('p', { class: 'muted', style: 'margin:0' }, t('Повторов нет')),
     repeatedLocations(rep.spread_paints, d.storages, topRepeats));
 
@@ -97,6 +97,7 @@ export async function viewStats(mount) {
     h('div', { class: 'stock-chart-legend muted small' },
       stockSeries.map(s => h('span', { class: `stock-chart-count ${s.key}` }, s.label))),
     h('div', { class: 'stock-chart' }, makerRows)) : null;
+  makers?.classList.add('stats-wide');
 
   const tags = d.tags.length ? section(t('По тегам'), bars(d.tags, {
     value: x => x.paints, label: x => x.name, color: x => x.color,
@@ -214,7 +215,7 @@ export async function viewStats(mount) {
   const baseBlock = colorBlock(baseCol, t('Базовые'), 'base');
   const metBlock = colorBlock(metCol, t('Металлики'), 'metallic');
   const colorPair = baseBlock || metBlock ? h('div', { class: 'palette-pair' }, baseBlock, metBlock) : null;
-  const colorAnalysis = d.colors.shades.length ? h('div', { class: 'stats-color-analysis' },
+  const colorAnalysis = d.colors.shades.length ? h('div', { class: 'stats-wide' },
     section(t('Цвет × Тип краски'), paintHeatmap(d.colors.matrix, paintsHref)),
     section(t('Тон × Светлота'), shadePlot(d.colors.shades))) : null;
 
@@ -234,7 +235,7 @@ export async function viewStats(mount) {
         h('div', { class: 'stat-value', style: 'color: var(--accent);' }, '✓'),
         h('div', { class: 'muted small' }, t('всё в порядке')));
 
-  const blocks = [where, makers, colorPair, colorAnalysis, tags, repeats, twins].filter(Boolean);
+  const blocks = [where, tags, colorPair, colorAnalysis, repeats, twins, makers].filter(Boolean);
   const sections = h('div', { class: 'stat-blocks' }, ...blocks);
 
   mount(h('div', { class: 'stats-view' }, pageHead(t('Статистика'), null),

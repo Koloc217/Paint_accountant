@@ -108,7 +108,7 @@ const EN = {
   "Где лежат банки": "Where the pots are",
   "Пустых хранилищ: {0}": "Empty storages: {0}",
   "Несколько банок одной краски": "Several pots of one paint",
-  "{0} с несколькими банками, лишних банок: {1}. В нескольких хранилищах сразу: {2}.": "{0} with several pots, extra pots: {1}. In several storages at once: {2}.",
+  "{0} с несколькими банками, лишних банок: {1}. В нескольких местах: {2}.": "{0} with several pots, extra pots: {1}. In several locations: {2}.",
   "Повторов нет": "No repeats",
   "Возможные дубликаты записей": "Possible duplicate records",
   "Одинаковые производитель и название, но отдельные записи (код, штрихкод). Откройте краску и нажмите «Объединить».": "Same manufacturer and name, but separate records (code, barcode). Open a paint and press “Merge”.",
