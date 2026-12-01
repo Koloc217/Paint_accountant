@@ -19,11 +19,14 @@ export async function viewStats(mount) {
     h('div', { class: 'muted small' }, label));
 
   /** Horizontal bars; an item with href is a link. */
-  const bars = (items, { value, label, note, href = null, color = null }) => {
+  const bars = (items, { value, label, note, href = null, color = null, segments = null }) => {
     const max = Math.max(1, ...items.map(value));
     return h('div', { class: 'bars' }, items.map(it => h(href ? 'a' : 'div', { class: 'bar-row', href: href ? href(it) : null },
       h('span', { class: 'bar-label' }, label(it)),
-      h('span', { class: 'bar-track' }, h('span', { class: 'bar-fill', style: `width:${Math.round(100 * value(it) / max)}%` + (color ? `;background:${color(it)}` : '') })),
+      h('span', { class: 'bar-track' }, value(it) > 0 ? h('span', {
+        class: segments ? 'bar-fill bar-fill-segmented' : 'bar-fill',
+        style: `width:${100 * value(it) / max}%` + (color ? `;background:${color(it)}` : ''),
+      }, segments ? segments(it) : null) : null),
       h('span', { class: 'bar-value' }, note ? note(it) : value(it)))));
   };
   const section = (title, ...body) => h('div', { class: 'stat-block' }, h('h2', null, title), h('div', { class: 'panel' }, ...body));
@@ -32,15 +35,32 @@ export async function viewStats(mount) {
   // where the pots lie
   const places = d.storages.map(s => ({
     label: (s.at_hand ? '✋ ' : '📦 ') + s.name, pots: s.pots, href: `#/storage/${s.id}`,
-    storageId: s.id, manufacturers: s.manufacturers,
+    storageId: s.id, manufacturers: s.manufacturers, colors: s.colors,
   }));
   if (d.without_storage.pots) places.push({
     label: t('без хранилища'), pots: d.without_storage.pots, href: null,
-    storageId: null, manufacturers: d.without_storage_manufacturers,
+    storageId: null, manufacturers: d.without_storage_manufacturers, colors: d.without_storage_colors,
   });
-  const storageTotals = places.length ? bars(places, {
-    value: x => x.pots, label: x => x.label, href: x => x.href, note: x => `${x.pots} · ${pct(x.pots)}%`,
-  }) : null;
+  const colorGroups = d.colors.matrix.groups.map(group => ({ ...group, name: t(group.name) }));
+  const storageColors = [...colorGroups, { id: 'no_color', name: t('Без цвета') }]
+    .filter(group => places.some(place => place.colors[group.id]));
+  const colorStyle = group => `--stock-color:${group.color || 'var(--stock-color-missing)'}`;
+  const storageTotals = places.length ? h('div', { class: 'stats-chart-layout storage-totals' },
+    bars(places, {
+      value: x => x.pots, label: x => x.label, href: x => x.href, note: x => `${x.pots} · ${pct(x.pots)}%`,
+      segments: place => storageColors.filter(group => place.colors[group.id]).map(group => {
+        const quantity = place.colors[group.id];
+        const label = `${group.name} · ${countPots(quantity)}`;
+        return h('span', {
+          class: 'stock-chart-segment', style: `width:${100 * quantity / place.pots}%;${colorStyle(group)}`,
+          role: 'img', 'aria-label': label, title: label,
+        });
+      }),
+    }),
+    storageColors.length ? h('div', { class: 'storage-mix-legend muted small' },
+      storageColors.map(group => h('span', {
+        class: 'stock-chart-count', style: colorStyle(group),
+      }, group.name))) : null) : null;
   const where = section(t('Где лежат банки'),
     tot.pots ? storageCharts(places, d.manufacturers, storageTotals, paintsHref) : storageTotals,
     d.empty_storages ? h('p', { class: 'muted small', style: 'margin:10px 0 0' }, t('Пустых хранилищ: {0}', d.empty_storages)) : null);

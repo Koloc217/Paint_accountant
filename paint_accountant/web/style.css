@@ -971,6 +971,7 @@ a.stat-tile:hover, a.stat-tile:focus-visible { border-color: var(--accent); }
 .bar-label { overflow-wrap: anywhere; min-width: 0; }
 .bar-track { height: 10px; background: var(--chip); border-radius: 6px; overflow: hidden; }
 .bar-fill { display: block; height: 100%; min-width: 2px; background: var(--accent); border-radius: 6px; }
+.bar-fill-segmented { display: flex; overflow: hidden; background: none; }
 .bar-value { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (hover: hover) { a.bar-row:hover .bar-label { color: var(--accent); } }
 
@@ -1003,6 +1004,7 @@ a.stat-tile:hover, a.stat-tile:focus-visible { border-color: var(--accent); }
 .stock-chart-segment:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 
 .stats-chart-layout, .storage-mix, .spread-paints { display: grid; gap: 12px; }
+.storage-totals { --stock-color-missing: repeating-linear-gradient(135deg, var(--chip) 0 2px, var(--muted) 2px 4px); }
 .stats-chart-layout > .input { justify-self: start; max-width: 100%; }
 .stats-chart-toggle { display: inline-flex; gap: 8px; align-items: center; justify-self: start; cursor: pointer; }
 .storage-mix-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; }

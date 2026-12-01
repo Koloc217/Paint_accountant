@@ -130,6 +130,54 @@ def test_color_spectrum_split_base_and_metallics(client):
     assert "Khorne Red" not in met_names
 
 
+def test_warm_yellows_in_palettes_matrix_and_filters(client):
+    tags = {tag["names"]["en"]: tag["id"] for tag in client.get("/api/tags").json()}
+    paints = [
+        ("Averland Sunset", "#fbb81c", "Base", 1),
+        ("Flat Yellow", "#f6ba36", "Layer", 0),
+        ("Warm Yellow", "#e6a91d", "Layer", 1),
+        ("Antique Gold", "#fedf8a", "Metallic", 1),
+        ("Troll Slayer Orange", "#f16c23", "Layer", 1),
+        ("Orange near cutoff", "#ffa900", "Layer", 1),
+        ("Nazdreg Yellow", "#6c4c00", "Contrast", 1),
+    ]
+    for name, hex_value, paint_type, quantity in paints:
+        response = client.post("/api/paints", json={
+            "name": name, "manufacturer": "Test", "hex": hex_value,
+            "tag_ids": [tags[paint_type]], "quantity": quantity,
+        })
+        assert response.status_code == 201, response.text
+
+    colors = client.get("/api/stats").json()["colors"]
+    expected_palettes = {
+        "base": {
+            "yellow": {"Averland Sunset", "Flat Yellow", "Warm Yellow"},
+            "orange": {"Troll Slayer Orange", "Orange near cutoff"},
+            "brown": {"Nazdreg Yellow"},
+        },
+        "metallic": {"yellow": {"Antique Gold"}},
+    }
+    for palette, expected in expected_palettes.items():
+        assert {
+            group["id"]: {paint["name"] for paint in group["samples"]}
+            for group in colors[palette]["groups"]
+        } == expected
+        for color_group, names in expected.items():
+            response = client.get("/api/paints", params={"palette": palette, "color_group": color_group})
+            assert response.status_code == 200 and {paint["name"] for paint in response.json()} == names
+
+    matrix = colors["matrix"]
+    for group in matrix["groups"]:
+        for paint_type in matrix["types"]:
+            cell = group["cells"].get(paint_type, {})
+            params = {"color_group": group["id"], "paint_type": paint_type}
+            catalog = client.get("/api/paints", params=params)
+            stocked = client.get("/api/paints", params={**params, "in_stock": True})
+            assert catalog.status_code == stocked.status_code == 200
+            assert len(catalog.json()) == cell.get("paints", 0), params
+            assert len(stocked.json()) == cell.get("in_stock", 0), params
+
+
 def test_statistics_links_filter_the_full_catalog(client):
     tag_response = client.post("/api/tags", json={"name": "Metallics"})
     assert tag_response.status_code == 201, tag_response.text
@@ -215,6 +263,10 @@ def test_color_and_storage_charts_use_existing_records(client):
     drawer_mix = next(s["manufacturers"] for s in d["storages"] if s["id"] == drawer["id"])
     assert [(m["name"], m["pots"]) for m in drawer_mix] == [("Maker A", 6), ("Maker B", 2)]
     assert d["without_storage_manufacturers"][0]["pots"] == 1
+    storage_colors = {s["id"]: s["colors"] for s in d["storages"]}
+    assert storage_colors[drawer["id"]] == {"red": 6, "grey": 2}
+    assert storage_colors[hand["id"]] == {"red": 1}
+    assert d["without_storage_colors"] == {"no_color": 1}
 
 
 

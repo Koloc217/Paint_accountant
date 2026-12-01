@@ -1260,9 +1260,9 @@ def _classify_paint_color(h: float, s: float, l: float) -> str:
         return "brown"
     if h >= 345 or h < 15:
         return "red"
-    if 15 <= h < 45:
+    if h < 40:
         return "orange"
-    if 45 <= h < 70:
+    if h < 70:
         return "yellow"
     if 70 <= h < 165:
         return "green"
@@ -1313,8 +1313,17 @@ def stats(conn: sqlite3.Connection) -> dict:
         storage_makers.setdefault(r["storage_id"], []).append(
             {"id": r["id"], "name": r["name"], "pots": r["pots"]}
         )
+    storage_colors: dict[int | None, dict[str, int]] = {}
+    for r in conn.execute(
+        """SELECT l.storage_id, coalesce(paint_color_group(p.hex), 'no_color') AS color_group,
+                  sum(l.quantity) AS pots
+           FROM paint_location l JOIN paint p ON p.id = l.paint_id
+           GROUP BY l.storage_id, color_group"""
+    ):
+        storage_colors.setdefault(r["storage_id"], {})[r["color_group"]] = r["pots"]
     for storage in storages:
         storage["manufacturers"] = storage_makers.get(storage["id"], [])
+        storage["colors"] = storage_colors.get(storage["id"], {})
 
     # one paint, several pots
     repeated = [dict(r) for r in conn.execute(
@@ -1440,6 +1449,7 @@ def stats(conn: sqlite3.Connection) -> dict:
         "empty_storages": sum(1 for x in storages if x["pots"] == 0),
         "without_storage": {"paints": loose["paints"], "pots": loose["pots"]},
         "without_storage_manufacturers": storage_makers.get(None, []),
+        "without_storage_colors": storage_colors.get(None, {}),
         "repeated": {
             "paints": rep_paints, "extra_pots": rep_extra, "top": repeated,
             "spread": len(spread_paints), "spread_paints": list(spread_paints.values()),
