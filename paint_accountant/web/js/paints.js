@@ -8,6 +8,12 @@ import {
 import { onLeave, render } from './router.js';
 
 const SORTS = ['maker', 'name', 'qty_desc', 'qty_asc', 'new'];
+const PALETTE_NAMES = { base: t('Базовые'), metallic: t('Металлики') };
+const COLOR_GROUP_NAMES = {
+  red: t('Красные'), orange: t('Оранжевые'), yellow: t('Жёлтые'), green: t('Зелёные'),
+  teal: t('Бирюзовые'), blue: t('Синие'), purple: t('Фиолетовые'), brown: t('Коричневые'),
+  black: t('Чёрные'), grey: t('Серые'), white: t('Белые'),
+};
 
 /** "Remember the sort order" on this device: off by default. */
 export function rememberSort(set) {
@@ -47,7 +53,10 @@ function setViewMode(mode) {
 }
 const tableOn = () => wideScreen.matches && viewMode() === 'table';
 
-export const newFilters = () => ({ q: '', storage: '', maker: '', tags: new Set(), noTags: false, atHand: false, stock: '', sort: savedSort() });
+export const newFilters = () => ({
+  q: '', storage: '', maker: '', tags: new Set(), noTags: false, atHand: false,
+  stock: '', noColor: false, noBarcode: false, palette: '', colorGroup: '', sort: savedSort(),
+});
 export const filters = newFilters();          // the main paint list
 export const storageFilters = new Map();      // one set per storage page, kept while you move around
 
@@ -59,7 +68,8 @@ function resetFiltersOf(f) {
 export function resetListFilters() { resetFiltersOf(filters); }
 
 function anyFilterIn(f, storageId = null) {
-  return Boolean(f.q.trim() || (!storageId && f.storage) || f.maker || f.tags.size || f.noTags || f.atHand || f.stock);
+  return Boolean(f.q.trim() || (!storageId && f.storage) || f.maker || f.tags.size ||
+    f.noTags || f.atHand || f.stock || f.noColor || f.noBarcode || f.palette || f.colorGroup);
 }
 
 /**
@@ -126,7 +136,10 @@ function paintTable(paints, { storageId = null, sel = null, f, onSort }) {
  * Search, filters, summary line and the paint list. Used by the main list (all storages)
  * and by a storage page (storageId: only paints in it; +/- and counts work in that storage).
  */
-export function paintBrowser({ f, storageId = null, tags, storages, makers, emptyText, emptyBig = null, onFabHref = null }) {
+export function paintBrowser({
+  f, storageId = null, tags, storages, makers, emptyText, emptyBig = null, onFabHref = null,
+  onReset = () => { resetFiltersOf(f); render(); },
+}) {
   // forget filters that point to deleted tags/storages/manufacturers
   const tagIds = new Set(tags.map(tg => tg.id));
   for (const id of [...f.tags]) if (!tagIds.has(id)) f.tags.delete(id);
@@ -263,20 +276,35 @@ export function paintBrowser({ f, storageId = null, tags, storages, makers, empt
   const noTagsChip = toggleChip(t('Без тегов'), {
     plain: true,
     pressed: f.noTags,
-    onToggle: v => { f.noTags = v; if (v && f.tags.size) { f.tags.clear(); render(); } else refresh(); },
+    onToggle: v => {
+      f.noTags = v;
+      if (v) {
+        f.tags.clear();
+        tagChips.forEach(chip => chip.setAttribute('aria-pressed', 'false'));
+      }
+      refresh();
+    },
   });
+  const tagChips = tags.map(tg => toggleChip(tg.name, {
+    color: tg.color,
+    pressed: f.tags.has(tg.id),
+    onToggle: v => {
+      v ? f.tags.add(tg.id) : f.tags.delete(tg.id);
+      if (v && f.noTags) { f.noTags = false; noTagsChip.setAttribute('aria-pressed', 'false'); }
+      refresh();
+    },
+  }));
   const chips = h('div', { class: 'chips-scroll' },
     storageId ? null : toggleChip(t('✋ Под рукой'), { plain: true, pressed: f.atHand, onToggle: v => { f.atHand = v; refresh(); } }),
-    tags.length ? noTagsChip : null,
-    tags.map(tg => toggleChip(tg.name, {
-      color: tg.color,
-      pressed: f.tags.has(tg.id),
-      onToggle: v => {
-        v ? f.tags.add(tg.id) : f.tags.delete(tg.id);
-        if (v && f.noTags) { f.noTags = false; noTagsChip.setAttribute('aria-pressed', 'false'); }
-        refresh();
-      },
-    })));
+    tags.length || f.noTags ? noTagsChip : null,
+    tagChips);
+
+  const statsFilters = [
+    PALETTE_NAMES[f.palette],
+    COLOR_GROUP_NAMES[f.colorGroup],
+    f.noColor && t('Без цвета'),
+    f.noBarcode && t('Без штрихкода'),
+  ].filter(Boolean);
 
   const here = p => (storageId
     ? ((p.locations.find(l => l.storage && l.storage.id === storageId) || {}).quantity || 0)
@@ -284,7 +312,7 @@ export function paintBrowser({ f, storageId = null, tags, storages, makers, empt
 
   function updateSummary() {
     const pots = current.reduce((n, p) => n + here(p), 0);
-    summary.replaceChildren(h('span', null, `${countPaints(current.length)} · ${countPots(pots)}`));
+    summary.replaceChildren(h('span', null, [...statsFilters, countPaints(current.length), countPots(pots)].join(' · ')));
     const buttons = h('span', { class: 'summary-actions' });
     const viewButton = (mode, label) => h('button', {
       type: 'button', 'aria-pressed': String((tableOn() ? 'table' : 'list') === mode),
@@ -294,7 +322,7 @@ export function paintBrowser({ f, storageId = null, tags, storages, makers, empt
     buttons.append(h('span', { class: 'view-toggle', role: 'group', 'aria-label': t('Вид списка') },
       viewButton('list', t('Список')), viewButton('table', t('Таблица'))));
     if (anyFilterIn(f, storageId)) {
-      buttons.append(h('button', { type: 'button', onclick: () => { resetFiltersOf(f); render(); } }, t('Сбросить фильтры')));
+      buttons.append(h('button', { type: 'button', onclick: onReset }, t('Сбросить фильтры')));
     }
     if (current.length && !sel.on) {
       buttons.append(h('button', { type: 'button', onclick: () => selecting(true) }, t('Выбрать')));
@@ -314,6 +342,10 @@ export function paintBrowser({ f, storageId = null, tags, storages, makers, empt
     else f.tags.forEach(id => params.append('tag_id', id));
     if (f.atHand && !storageId) params.set('at_hand', 'true');
     if (f.stock && !storageId) params.set('in_stock', f.stock === 'in' ? 'true' : 'false');
+    if (f.noColor) params.set('no_color', 'true');
+    if (f.noBarcode) params.set('no_barcode', 'true');
+    if (f.palette) params.set('palette', f.palette);
+    if (f.colorGroup) params.set('color_group', f.colorGroup);
     return params;
   }
 
@@ -411,12 +443,30 @@ async function exportDialog(params, filtered) {
   }
 }
 
-export async function viewPaints(mount) {
+export async function viewPaints(mount, query) {
   const [tags, storages, makers] = await Promise.all([api('GET', '/tags'), api('GET', '/storages'), api('GET', '/manufacturers')]);
+  let f = filters;
+  if (query) {
+    const params = new URLSearchParams(query);
+    const stock = params.get('in_stock');
+    const palette = params.get('palette');
+    const colorGroup = params.get('color_group');
+    f = {
+      ...newFilters(),
+      sort: filters.sort,
+      stock: stock === 'true' ? 'in' : stock === 'false' ? 'out' : '',
+      noTags: params.get('no_tags') === 'true',
+      noColor: params.get('no_color') === 'true',
+      noBarcode: params.get('no_barcode') === 'true',
+      palette: Object.hasOwn(PALETTE_NAMES, palette) ? palette : '',
+      colorGroup: Object.hasOwn(COLOR_GROUP_NAMES, colorGroup) ? colorGroup : '',
+    };
+  }
   const fab = h('a', { class: 'fab', href: '#/paint/new', 'aria-label': t('Добавить краску'), title: t('Добавить краску') });
   fab.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="4.5" x2="12" y2="19.5"></line><line x1="4.5" y1="12" x2="19.5" y2="12"></line></svg>';
   const browser = paintBrowser({
-    f: filters, tags, storages, makers,
+    f, tags, storages, makers,
+    onReset: query ? () => { resetListFilters(); location.hash = '#/'; } : undefined,
     onFabHref: f => { fab.href = f.storage && f.storage !== 'none' ? `#/paint/new?storage=${f.storage}` : '#/paint/new'; },
     emptyBig: () => h('div', { class: 'empty-big' },
       h('p', null, h('b', null, t('Каталог пока пуст'))),

@@ -268,6 +268,10 @@ def list_paints(
     no_storage: bool = Query(False, description="only paints without a storage"),
     tag_id: list[int] = Query([], description="repeat to require several tags"),
     no_tags: bool = Query(False, description="only paints with no tag at all; ignores tag_id"),
+    no_color: bool = False,
+    no_barcode: bool = False,
+    palette: Literal["base", "metallic"] | None = None,
+    color_group: str | None = None,
     at_hand: bool | None = Query(None, description="only paints in (or not in) 'at hand' storages"),
     in_stock: bool | None = Query(None, description="true: quantity > 0, false: quantity = 0"),
     barcode: str | None = Query(None, description="exact barcode"),
@@ -285,6 +289,10 @@ def list_paints(
         no_storage=no_storage,
         tag_ids=tag_id,
         no_tags=no_tags,
+        no_color=no_color,
+        no_barcode=no_barcode,
+        palette=palette,
+        color_group=color_group,
         at_hand=at_hand,
         in_stock=in_stock,
         barcode=barcode,
@@ -623,6 +631,11 @@ def export_markdown(
     storage_id: int | None = None,
     no_storage: bool = False,
     tag_id: list[int] = Query([]),
+    no_tags: bool = False,
+    no_color: bool = False,
+    no_barcode: bool = False,
+    palette: Literal["base", "metallic"] | None = None,
+    color_group: str | None = None,
     at_hand: bool | None = None,
     in_stock: bool | None = None,
     conn: sqlite3.Connection = Conn,
@@ -630,7 +643,8 @@ def export_markdown(
     """The paint list as Markdown, with the same filters as /paints."""
     text = export.paints_markdown(
         conn, level, lang, q=(q or "").strip() or None, manufacturer_id=manufacturer_id, storage_id=storage_id,
-        no_storage=no_storage, tag_ids=tag_id, at_hand=at_hand, in_stock=in_stock)
+        no_storage=no_storage, tag_ids=tag_id, at_hand=at_hand, in_stock=in_stock,
+        no_tags=no_tags, no_color=no_color, no_barcode=no_barcode, palette=palette, color_group=color_group)
     data = text.encode("utf-8")
     media = "text/markdown; charset=utf-8"
     if download:

@@ -12,10 +12,10 @@ export async function viewStats(mount) {
   const d = await api('GET', '/stats');
   const tot = d.totals;
 
-  const tile = (value, label, sub = null, title = null) => h('div', { class: 'stat-tile', title: title || null },
+  const paintsHref = params => '#/?' + new URLSearchParams(params);
+  const tile = (value, label, href = null) => h(href ? 'a' : 'div', { class: 'stat-tile', href },
     h('div', { class: 'stat-value' }, value),
-    h('div', { class: 'muted small' }, label),
-    sub ? h('div', { class: 'stat-sub' }, sub) : null);
+    h('div', { class: 'muted small' }, label));
 
   /** Horizontal bars; an item with href is a link. */
   const bars = (items, { value, label, note, href = null, color = null }) => {
@@ -67,16 +67,19 @@ export async function viewStats(mount) {
   })) : null;
 
   // Color palette / spectrum / wheel (Base vs Metallics)
-  const colorBlock = (col, title) => {
+  const colorBlock = (col, title, palette) => {
     if (!col || (!col.total_with_color && !col.without_color)) return null;
-    if (!col.total_with_color) {
-      return section(title,
-        h('p', { class: 'muted', style: 'margin:0' }, t('Красок с цветом нет')),
-        col.without_color
-          ? h('p', { class: 'muted small', style: 'margin:6px 0 0' }, t('Без цвета: {0} красок', col.without_color))
-          : null);
-    }
     const totColor = col.total_with_color;
+    const total = totColor + col.without_color;
+    const coverage = h('p', { class: 'palette-coverage muted small' },
+      t('HEX указан у {0} из {1} красок ({2}%)', totColor, total, Math.round(100 * totColor / total)));
+    const uncolored = col.without_color
+      ? h('a', { class: 'muted small stat-link', href: paintsHref({ palette, no_color: true }) },
+        t('Без цвета: {0}', col.without_color))
+      : null;
+    if (!col.total_with_color) {
+      return section(title, h('div', { class: 'palette-layout' }, coverage, uncolored));
+    }
 
     // SVG donut wheel
     const r = 44;
@@ -132,52 +135,61 @@ export async function viewStats(mount) {
 
     // Group rows with real paint swatches
     const groupRows = h('div', { class: 'palette-groups' },
-      col.groups.map(g => h('div', { class: 'color-group-row' },
-        h('span', { class: 'color-dot', style: `background:${g.color}` }),
-        h('span', { class: 'color-name' }, t(g.name)),
-        h('span', { class: 'color-count' }, `${g.paints} · ${Math.round(100 * g.paints / totColor)}%`),
-        h('div', { class: 'color-swatches' },
-          g.samples.map(p => h('a', {
-            class: 'swatch-dot',
-            href: `#/paint/${p.id}`,
-            style: `background:${p.hex}`,
-            title: `${p.name} · ${p.manufacturer}${p.code ? ' · ' + p.code : ''}`,
-          }))))));
+      col.groups.map(g => {
+        const name = t(g.name);
+        const swatchId = `palette-${palette}-${g.id}`;
+        const swatches = h('div', { class: 'color-swatches', id: swatchId },
+          g.samples.map(p => {
+            const label = `${p.name} · ${p.manufacturer}${p.code ? ' · ' + p.code : ''}`;
+            return h('a', {
+              class: 'swatch-dot', href: `#/paint/${p.id}`, style: `background:${p.hex}`,
+              title: label, 'aria-label': label,
+            });
+          }));
+        const toggle = h('button', {
+          type: 'button', class: 'color-swatches-toggle', 'aria-expanded': 'false',
+          'aria-controls': swatchId, 'aria-label': t('Образцы группы «{0}»', name),
+          onclick: e => {
+            const button = e.currentTarget;
+            button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') === 'false'));
+          },
+        }, h('span', { 'aria-hidden': 'true' }, '▾'));
+        return h('div', { class: 'color-group-row' },
+          h('a', { class: 'color-group-link', href: paintsHref({ palette, color_group: g.id }) },
+            h('span', { class: 'color-dot', style: `background:${g.color}` }),
+            h('span', { class: 'color-name' }, name),
+            h('span', { class: 'color-count' }, `${g.paints} · ${Math.round(100 * g.paints / totColor)}%`)),
+          toggle, swatches);
+      }));
 
     return section(title,
       h('div', { class: 'palette-layout' },
         spectrumBar,
+        coverage,
         h('div', { class: 'palette-body' },
           h('div', { class: 'wheel-wrap' }, svgWheel),
           groupRows),
-        col.without_color
-          ? h('p', { class: 'muted small', style: 'margin:4px 0 0' }, t('Без цвета: {0} красок', col.without_color))
-          : null));
+        uncolored));
   };
 
-  let colorPair = null;
   const baseCol = (d.colors && d.colors.base) || d.colors;
   const metCol = d.colors && d.colors.metallic;
-  const hasColors = (baseCol && baseCol.total_with_color) || (metCol && metCol.total_with_color);
-
-  if (hasColors) {
-    const baseBlock = colorBlock(baseCol, t('Базовые'));
-    const metBlock = colorBlock(metCol, t('Металлики'));
-    if (baseBlock || metBlock) {
-      colorPair = h('div', { class: 'palette-pair' }, baseBlock, metBlock);
-    }
-  }
+  const baseBlock = colorBlock(baseCol, t('Базовые'), 'base');
+  const metBlock = colorBlock(metCol, t('Металлики'), 'metallic');
+  const colorPair = baseBlock || metBlock ? h('div', { class: 'palette-pair' }, baseBlock, metBlock) : null;
 
   const tidy = d.tidy || {};
   const tidyItems = [
-    tidy.no_tag ? t('Без тега: {0}', tidy.no_tag) : null,
-    tidy.no_color ? t('Без цвета: {0}', tidy.no_color) : null,
-    tidy.no_barcode ? t('Без штрихкода: {0}', tidy.no_barcode) : null,
+    tidy.no_tag ? ['no_tags', t('Без тега: {0}', tidy.no_tag)] : null,
+    tidy.no_color ? ['no_color', t('Без цвета: {0}', tidy.no_color)] : null,
+    tidy.no_barcode ? ['no_barcode', t('Без штрихкода: {0}', tidy.no_barcode)] : null,
   ].filter(Boolean);
 
   const tidyTile = tidyItems.length
-    ? h('div', { class: 'stat-tile stat-tile-tidy' + (tidyItems.length >= 3 ? ' many' : ''), title: tidyItems.join('\n') },
-        tidyItems.map(txt => h('div', { class: 'stat-tidy-line' }, txt)))
+    ? h('div', { class: 'stat-tile stat-tile-tidy' + (tidyItems.length >= 3 ? ' many' : '') },
+        tidyItems.map(([filter, label]) => h('a', {
+          class: 'stat-tidy-line stat-link', href: paintsHref({ [filter]: true }),
+        }, label)))
     : h('div', { class: 'stat-tile', title: t('всё в порядке') },
         h('div', { class: 'stat-value', style: 'color: var(--accent);' }, '✓'),
         h('div', { class: 'muted small' }, t('всё в порядке')));
@@ -190,6 +202,8 @@ export async function viewStats(mount) {
       tile(tot.paints, t('красок')),
       tile(tot.pots, t('банок')),
       tile(tot.storages, t('хранилищ')),
+      tile(tot.in_stock, t('Есть в наличии'), paintsHref({ in_stock: true })),
+      tile(tot.out_of_stock, t('Закончились'), paintsHref({ in_stock: false })),
       tidyTile),
     sections));
 }

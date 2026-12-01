@@ -12,7 +12,7 @@ import { viewStats } from './stats.js';
 import { viewLogin, viewSettings } from './settings.js';
 
 const routes = [
-  [/^#\/?$/, (m, mount) => viewPaints(mount)],
+  [/^#\/?(?:\?(.*))?$/, (m, mount) => viewPaints(mount, m[1])],
   [/^#\/paint\/new(?:\?storage=(\d+))?$/, (m, mount) => viewPaintForm(mount, null, m[1] ? Number(m[1]) : null)],
   [/^#\/paint\/(\d+)$/, (m, mount) => viewPaintForm(mount, Number(m[1]))],
   [/^#\/storages$/, (m, mount) => viewStorages(mount)],

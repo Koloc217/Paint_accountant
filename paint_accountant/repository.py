@@ -59,6 +59,7 @@ def register_functions(conn: sqlite3.Connection) -> None:
         "py_lower", 1, lambda s: s.lower() if isinstance(s, str) else s, deterministic=True
     )
     conn.create_function("py_clean", 1, clean_text, deterministic=True)
+    conn.create_function("paint_color_group", 1, _paint_color_group, deterministic=True)
 
 
 def _like_pattern(text: str) -> str:
@@ -591,6 +592,15 @@ _PAINT_SELECT = """
 """
 
 _TOTAL = "(SELECT coalesce(sum(quantity), 0) FROM paint_location WHERE paint_id = p.id)"
+_IS_METALLIC = """EXISTS (
+    SELECT 1 FROM paint_tag pt
+    WHERE pt.paint_id = p.id AND pt.tag_id IN (
+        SELECT tag_id FROM tag_name
+        WHERE py_lower(name) IN ('металлик', 'металлики', 'metallic', 'metallics')
+        UNION
+        SELECT tag_id FROM tag_keyword WHERE py_lower(keyword) IN ('metal', 'metallic')
+    )
+)"""
 
 
 # list orders; ties always fall back to manufacturer + name so the list is stable
@@ -614,6 +624,10 @@ def list_paints(
     no_storage: bool = False,
     tag_ids: list[int] | None = None,
     no_tags: bool = False,
+    no_color: bool = False,
+    no_barcode: bool = False,
+    palette: str | None = None,
+    color_group: str | None = None,
     at_hand: bool | None = None,
     in_stock: bool | None = None,
     barcode: str | None = None,
@@ -653,6 +667,15 @@ def list_paints(
         where.append(hand if at_hand else f"NOT {hand}")
     if in_stock is not None:
         where.append(f"{_TOTAL} > 0" if in_stock else f"{_TOTAL} = 0")
+    if palette:
+        where.append(_IS_METALLIC if palette == "metallic" else f"NOT {_IS_METALLIC}")
+    if color_group:
+        where.append("paint_color_group(p.hex) = ?")
+        params.append(color_group)
+    if no_color:
+        where.append("paint_color_group(p.hex) IS NULL")
+    if no_barcode:
+        where.append("p.barcode IS NULL")
     if barcode:
         where.append("p.barcode = ?")
         params.append(barcode.strip())
@@ -1174,7 +1197,9 @@ COLOR_SPECTRUM: list[tuple[str, str, str, str]] = [
 ]
 
 
-def _hex_to_hsl(hex_str: str) -> tuple[float, float, float] | None:
+def _hex_to_hsl(hex_str: str | None) -> tuple[float, float, float] | None:
+    if not hex_str:
+        return None
     h = hex_str.lstrip("#")
     if len(h) != 6:
         return None
@@ -1211,6 +1236,11 @@ def _classify_paint_color(h: float, s: float, l: float) -> str:
     if 260 <= h < 345:
         return "purple"
     return "grey"
+
+
+def _paint_color_group(hex_str: str | None) -> str | None:
+    hsl = _hex_to_hsl(hex_str)
+    return _classify_paint_color(*hsl) if hsl is not None else None
 
 
 def stats(conn: sqlite3.Connection) -> dict:
@@ -1274,35 +1304,7 @@ def stats(conn: sqlite3.Connection) -> dict:
            FROM tag t JOIN paint_tag pt ON pt.tag_id = t.id GROUP BY t.id ORDER BY paints DESC, t.id""")]
 
     # color spectrum / palette distribution (Base vs Metallic)
-    met_tag_ids = {
-        r[0] for r in conn.execute(
-            """SELECT tag_id FROM tag_name
-               WHERE py_lower(name) IN ('металлик', 'металлики', 'metallic', 'metallics')
-               UNION
-               SELECT tag_id FROM tag_keyword
-               WHERE py_lower(keyword) IN ('metal', 'metallic')"""
-        )
-    }
-    met_paint_ids: set[int] = set()
-    if met_tag_ids:
-        met_paint_ids = {
-            r[0] for r in conn.execute(
-                f"SELECT DISTINCT paint_id FROM paint_tag WHERE tag_id IN ({','.join('?' for _ in met_tag_ids)})",
-                list(met_tag_ids),
-            )
-        }
-
-    total_without_color = one("SELECT count(*) FROM paint WHERE hex IS NULL")
-    if met_paint_ids:
-        met_without_color = conn.execute(
-            f"SELECT count(*) FROM paint WHERE hex IS NULL AND id IN ({','.join('?' for _ in met_paint_ids)})",
-            list(met_paint_ids),
-        ).fetchone()[0]
-    else:
-        met_without_color = 0
-    base_without_color = total_without_color - met_without_color
-
-    def _build_palette(rows: list[dict], without_col: int) -> dict:
+    def _build_palette(rows: list[sqlite3.Row]) -> dict:
         color_map: dict[str, dict] = {
             gid: {"id": gid, "name": ru, "name_en": en, "color": swatch, "paints": 0, "pots": 0, "samples": []}
             for gid, ru, en, swatch in COLOR_SPECTRUM
@@ -1330,25 +1332,22 @@ def stats(conn: sqlite3.Connection) -> dict:
                 del s["_l"]
         return {
             "total_with_color": has_color_count,
-            "without_color": without_col,
+            "without_color": len(rows) - has_color_count,
             "groups": color_groups,
         }
 
-    base_rows: list[dict] = []
-    met_rows: list[dict] = []
+    base_rows: list[sqlite3.Row] = []
+    met_rows: list[sqlite3.Row] = []
     for r in conn.execute(
-        """SELECT p.id, p.name, p.code, p.hex, m.name AS manufacturer,
-                  coalesce((SELECT sum(quantity) FROM paint_location WHERE paint_id = p.id), 0) AS pots
+        f"""SELECT p.id, p.name, p.code, p.hex, m.name AS manufacturer,
+                   {_TOTAL} AS pots, {_IS_METALLIC} AS metallic
            FROM paint p JOIN manufacturer m ON m.id = p.manufacturer_id
-           WHERE p.hex IS NOT NULL ORDER BY p.name"""):
-        row = dict(r)
-        if row["id"] in met_paint_ids:
-            met_rows.append(row)
-        else:
-            base_rows.append(row)
+           ORDER BY p.name"""
+    ):
+        (met_rows if r["metallic"] else base_rows).append(r)
 
-    base_palette = _build_palette(base_rows, base_without_color)
-    met_palette = _build_palette(met_rows, met_without_color)
+    base_palette = _build_palette(base_rows)
+    met_palette = _build_palette(met_rows)
 
     return {
         "totals": {
@@ -1372,7 +1371,7 @@ def stats(conn: sqlite3.Connection) -> dict:
         },
         "tidy": {
             "no_tag": one("SELECT count(*) FROM paint p WHERE NOT EXISTS (SELECT 1 FROM paint_tag WHERE paint_id = p.id)"),
-            "no_color": one("SELECT count(*) FROM paint WHERE hex IS NULL"),
+            "no_color": base_palette["without_color"] + met_palette["without_color"],
             "no_barcode": one("SELECT count(*) FROM paint WHERE barcode IS NULL"),
         },
     }

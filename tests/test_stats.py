@@ -119,4 +119,42 @@ def test_color_spectrum_split_base_and_metallics(client):
     assert "Khorne Red" not in met_names
 
 
+def test_statistics_links_filter_the_full_catalog(client):
+    tag_response = client.post("/api/tags", json={"name": "Metallics"})
+    assert tag_response.status_code == 201, tag_response.text
+    tag_id = tag_response.json()["id"]
+
+    def add(name, **fields):
+        response = client.post("/api/paints", json={"name": name, "manufacturer": "Test", **fields})
+        assert response.status_code == 201, response.text
+
+    for i in range(31):
+        add(f"Metal {i:02}", hex="#717478", quantity=1, tag_ids=[tag_id])
+    add("Base Grey", hex="#717478", quantity=0, barcode="12345678")
+    add("Color Pending", quantity=0, tag_ids=[tag_id])
+
+    def listed(**params):
+        response = client.get("/api/paints", params=params)
+        assert response.status_code == 200, response.text
+        return {p["name"] for p in response.json()}
+
+    stats = client.get("/api/stats").json()
+    grey = stats["colors"]["metallic"]["groups"][0]
+    assert grey["id"] == "grey"
+    assert grey["paints"] == 31 and len(grey["samples"]) == 30
+    metals = {f"Metal {i:02}" for i in range(31)}
+    assert listed(palette="metallic", color_group="grey") == metals
+    assert listed(palette="base", color_group="grey") == {"Base Grey"}
+    assert listed(palette="metallic", no_color=True) == {"Color Pending"}
+    assert listed(no_color=True) == {"Color Pending"}
+    assert listed(no_barcode=True) == metals | {"Color Pending"}
+    assert listed(no_tags=True) == {"Base Grey"}
+    assert listed(in_stock=True) == metals
+    assert listed(in_stock=False) == {"Base Grey", "Color Pending"}
+
+    export = client.get("/api/export/paints.md", params={"palette": "metallic", "color_group": "grey"})
+    assert export.status_code == 200
+    assert "Metal 30" in export.text and "Base Grey" not in export.text
+
+
 
