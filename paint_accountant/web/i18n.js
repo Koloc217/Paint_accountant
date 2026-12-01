@@ -26,6 +26,16 @@ export function t(text, ...args) {
   return args.length ? s.replace(/\{(\d+)}/g, (m, i) => (args[i] === undefined ? m : String(args[i]))) : s;
 }
 
+const PAINT_TYPE_NAMES = {
+  base: 'Основа', layer: 'Слой', contrast: 'Контраст', wash: 'Проливка',
+  metallic: 'Металлик', ink: 'Чернила', primer: 'Грунт', oil: 'Масляные',
+  technical: 'Техническая / Лак', unspecified: 'Тип не указан',
+};
+
+export function paintTypeName(id) {
+  return Object.hasOwn(PAINT_TYPE_NAMES, id) ? t(PAINT_TYPE_NAMES[id]) : '';
+}
+
 /** Names in the page's language anywhere in an API answer: tags and storages carry
  *  "names" ({ru, en}), and "name" becomes the one for this page. */
 export function localizeBuiltins(data) {
@@ -105,6 +115,31 @@ const EN = {
   "Не нашлось": "None found",
   "и ещё {0}": "and {0} more",
   "Наличие по производителям": "Stock by manufacturer",
+  "Состав по производителям": "Manufacturer mix",
+  "Всего банок": "Total pots",
+  "В нескольких местах": "In several locations",
+  "Остальные производители": "Other manufacturers",
+  "Режим статистики хранилищ": "Storage statistics view",
+  "Цвет × Тип краски": "Color × Paint type",
+  "Все с HEX": "All with HEX",
+  "В наличии с HEX": "In stock with HEX",
+  "Наличие для тепловой карты": "Heatmap stock filter",
+  "Тип не указан": "Type unspecified",
+  "Тон × Светлота": "Hue × Lightness",
+  "Тон": "Hue",
+  "Светлота": "Lightness",
+  "Нейтральные": "Neutrals",
+  "Краски в точке": "Paints at this point",
+  "Техническая / Лак": "Technical / Varnish",
+  "Основа": "Base",
+  "Слой": "Layer",
+  "Контраст": "Contrast",
+  "Проливка": "Wash",
+  "Металлик": "Metallic",
+  "Чернила": "Ink",
+  "Грунт": "Primer",
+  "Масляные": "Oil",
+  "Каждая краска учитывается в одном типе по её тегам.": "Each paint counts under one type based on its tags.",
   "По тегам": "By tag",
   "Цветовая палитра": "Color palette",
   "Базовые": "Base",

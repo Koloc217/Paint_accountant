@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+
 import pytest
 from fastapi.testclient import TestClient
 
 from paint_accountant.app import create_app
 from paint_accountant.config import load_settings
+from paint_accountant.db import connect
+from paint_accountant.repository import stats
 
 
 @pytest.fixture()
@@ -162,6 +166,55 @@ def test_statistics_links_filter_the_full_catalog(client):
     export = client.get("/api/export/paints.md", params={"palette": "metallic", "color_group": "grey"})
     assert export.status_code == 200
     assert "Metal 30" in export.text and "Base Grey" not in export.text
+
+
+def test_color_and_storage_charts_use_existing_records(client):
+    tags = {tag["names"]["en"]: tag["id"] for tag in client.get("/api/tags").json()}
+    hand = next(s for s in client.get("/api/storages").json() if s["at_hand"])
+    drawer = client.post("/api/storages", json={"name": "Drawer"}).json()
+
+    def add_paint(name, maker, hex_value, qty, place, *types):
+        response = client.post("/api/paints", json={
+            "name": name, "manufacturer": maker, "hex": hex_value,
+            "quantity": qty, "storage_id": place, "tag_ids": [tags[kind] for kind in types],
+        })
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    metal = add_paint("Metal red", "Maker A", "#ee2222", 6, drawer["id"], "Metallic", "Layer")
+    layer = add_paint("Layer red", "Maker A", "#ee2222", 0, None, "Layer")
+    grey = add_paint("Airbrush grey", "Maker B", "#777777", 2, drawer["id"], "Airbrush")
+    add_paint("Loose", "Maker B", None, 1, None)
+    assert client.post(f"/api/paints/{metal}/add", json={"count": 1, "storage_id": hand["id"]}).is_success
+
+    # Statistics also works when SQLite forbids writes on the connection.
+    with closing(connect(client.app.state.settings.db_path)) as conn:
+        conn.execute("PRAGMA query_only = ON")
+        d = stats(conn)
+
+    color_rows = {row["id"]: row["cells"] for row in d["colors"]["matrix"]["groups"]}
+    assert color_rows["red"] == {
+        "metallic": {"paints": 1, "in_stock": 1}, "layer": {"paints": 1, "in_stock": 0},
+    }
+    assert color_rows["grey"] == {"unspecified": {"paints": 1, "in_stock": 1}}
+    points = {p["id"]: p for p in d["colors"]["shades"]}
+    assert set(points) == {metal, layer, grey}
+    assert points[metal]["hue"] == points[layer]["hue"] == 0
+    assert points[grey]["hue"] is None
+
+    found = client.get("/api/paints", params={"color_group": "red", "paint_type": "layer"})
+    assert found.status_code == 200 and [row["id"] for row in found.json()] == [layer]
+    stocked = client.get("/api/paints", params={"color_group": "red", "paint_type": "layer", "in_stock": True})
+    assert stocked.status_code == 200 and stocked.json() == []
+    export = client.get("/api/export/paints.md", params={"color_group": "red", "paint_type": "metallic"})
+    assert export.status_code == 200 and "Metal red" in export.text and "Layer red" not in export.text
+
+    assert d["repeated"]["spread_paints"][0]["locations"] == [
+        {"storage_id": drawer["id"], "pots": 6}, {"storage_id": hand["id"], "pots": 1},
+    ]
+    drawer_mix = next(s["manufacturers"] for s in d["storages"] if s["id"] == drawer["id"])
+    assert [(m["name"], m["pots"]) for m in drawer_mix] == [("Maker A", 6), ("Maker B", 2)]
+    assert d["without_storage_manufacturers"][0]["pots"] == 1
 
 
 

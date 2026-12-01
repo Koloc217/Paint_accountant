@@ -1,6 +1,6 @@
 /* The paint list: search, filters, sorting, list or table, bulk actions, export. */
 
-import { LANG, t } from '../i18n.js';
+import { LANG, paintTypeName, t } from '../i18n.js';
 import { api, copyText, countPaints, countPots, debounce, explain, h, toast } from './core.js';
 import {
   choiceDialog, confirmDialog, locationsText, paintList, paintWatchers, swatch, toggleChip,
@@ -55,7 +55,7 @@ const tableOn = () => wideScreen.matches && viewMode() === 'table';
 
 export const newFilters = () => ({
   q: '', storage: '', maker: '', tags: new Set(), noTags: false, atHand: false,
-  stock: '', noColor: false, noBarcode: false, palette: '', colorGroup: '', sort: savedSort(),
+  stock: '', noColor: false, noBarcode: false, palette: '', colorGroup: '', paintType: '', sort: savedSort(),
 });
 export const filters = newFilters();          // the main paint list
 export const storageFilters = new Map();      // one set per storage page, kept while you move around
@@ -69,7 +69,7 @@ export function resetListFilters() { resetFiltersOf(filters); }
 
 function anyFilterIn(f, storageId = null) {
   return Boolean(f.q.trim() || (!storageId && f.storage) || f.maker || f.tags.size ||
-    f.noTags || f.atHand || f.stock || f.noColor || f.noBarcode || f.palette || f.colorGroup);
+    f.noTags || f.atHand || f.stock || f.noColor || f.noBarcode || f.palette || f.colorGroup || f.paintType);
 }
 
 /**
@@ -302,6 +302,7 @@ export function paintBrowser({
   const statsFilters = [
     PALETTE_NAMES[f.palette],
     COLOR_GROUP_NAMES[f.colorGroup],
+    paintTypeName(f.paintType),
     f.noColor && t('Без цвета'),
     f.noBarcode && t('Без штрихкода'),
   ].filter(Boolean);
@@ -346,6 +347,7 @@ export function paintBrowser({
     if (f.noBarcode) params.set('no_barcode', 'true');
     if (f.palette) params.set('palette', f.palette);
     if (f.colorGroup) params.set('color_group', f.colorGroup);
+    if (f.paintType) params.set('paint_type', f.paintType);
     return params;
   }
 
@@ -451,6 +453,7 @@ export async function viewPaints(mount, query) {
     const stock = params.get('in_stock');
     const palette = params.get('palette');
     const colorGroup = params.get('color_group');
+    const paintType = params.get('paint_type');
     const tagIds = new Set(params.getAll('tag_id'));
     const maker = params.get('manufacturer_id');
     f = {
@@ -464,6 +467,7 @@ export async function viewPaints(mount, query) {
       noBarcode: params.get('no_barcode') === 'true',
       palette: Object.hasOwn(PALETTE_NAMES, palette) ? palette : '',
       colorGroup: Object.hasOwn(COLOR_GROUP_NAMES, colorGroup) ? colorGroup : '',
+      paintType: paintTypeName(paintType) ? paintType : '',
     };
   }
   const fab = h('a', { class: 'fab', href: '#/paint/new', 'aria-label': t('Добавить краску'), title: t('Добавить краску') });

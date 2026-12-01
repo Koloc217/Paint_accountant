@@ -256,7 +256,10 @@ def qr_code(data: str = Query(..., min_length=1, max_length=500, description="te
 @router.get("/stats", tags=["stats"])
 def stats(conn: sqlite3.Connection = Conn) -> dict:
     """Totals, busiest storages, paints with several pots, probable duplicate records, breakdown by manufacturer and tag."""
-    return repo.stats(conn)
+    with conn:
+        # All charts read the same snapshot if stock changes during this request.
+        conn.execute("BEGIN")
+        return repo.stats(conn)
 
 
 @router.get("/paints", response_model=list[Paint], tags=["paints"])
@@ -272,6 +275,7 @@ def list_paints(
     no_barcode: bool = False,
     palette: Literal["base", "metallic"] | None = None,
     color_group: str | None = None,
+    paint_type: str | None = Query(None, pattern="^(?:" + "|".join(repo.PAINT_TYPES) + ")$"),
     at_hand: bool | None = Query(None, description="only paints in (or not in) 'at hand' storages"),
     in_stock: bool | None = Query(None, description="true: quantity > 0, false: quantity = 0"),
     barcode: str | None = Query(None, description="exact barcode"),
@@ -293,6 +297,7 @@ def list_paints(
         no_barcode=no_barcode,
         palette=palette,
         color_group=color_group,
+        paint_type=paint_type,
         at_hand=at_hand,
         in_stock=in_stock,
         barcode=barcode,
@@ -636,6 +641,7 @@ def export_markdown(
     no_barcode: bool = False,
     palette: Literal["base", "metallic"] | None = None,
     color_group: str | None = None,
+    paint_type: str | None = Query(None, pattern="^(?:" + "|".join(repo.PAINT_TYPES) + ")$"),
     at_hand: bool | None = None,
     in_stock: bool | None = None,
     conn: sqlite3.Connection = Conn,
@@ -644,7 +650,8 @@ def export_markdown(
     text = export.paints_markdown(
         conn, level, lang, q=(q or "").strip() or None, manufacturer_id=manufacturer_id, storage_id=storage_id,
         no_storage=no_storage, tag_ids=tag_id, at_hand=at_hand, in_stock=in_stock,
-        no_tags=no_tags, no_color=no_color, no_barcode=no_barcode, palette=palette, color_group=color_group)
+        no_tags=no_tags, no_color=no_color, no_barcode=no_barcode, palette=palette,
+        color_group=color_group, paint_type=paint_type)
     data = text.encode("utf-8")
     media = "text/markdown; charset=utf-8"
     if download:

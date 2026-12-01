@@ -4,6 +4,7 @@ import { t } from '../i18n.js';
 import { api, countPaints, countPots, h } from './core.js';
 import { onLeave } from './router.js';
 import { pageHead } from './shared.js';
+import { paintHeatmap, repeatedLocations, shadePlot, storageCharts } from './stats-charts.js';
 
 export async function viewStats(mount) {
   document.body.classList.add('wide-stats');
@@ -29,22 +30,32 @@ export async function viewStats(mount) {
   const pct = n => (tot.pots ? Math.round(100 * n / tot.pots) : 0);
 
   // where the pots lie
-  const places = d.storages.map(s => ({ label: (s.at_hand ? '✋ ' : '📦 ') + s.name, pots: s.pots, href: `#/storage/${s.id}` }));
-  if (d.without_storage.pots) places.push({ label: t('без хранилища'), pots: d.without_storage.pots, href: null });
+  const places = d.storages.map(s => ({
+    label: (s.at_hand ? '✋ ' : '📦 ') + s.name, pots: s.pots, href: `#/storage/${s.id}`,
+    manufacturers: s.manufacturers,
+  }));
+  if (d.without_storage.pots) places.push({
+    label: t('без хранилища'), pots: d.without_storage.pots, href: null,
+    manufacturers: d.without_storage_manufacturers,
+  });
+  const storageTotals = places.length ? bars(places, {
+    value: x => x.pots, label: x => x.label, href: x => x.href, note: x => `${x.pots} · ${pct(x.pots)}%`,
+  }) : null;
   const where = section(t('Где лежат банки'),
-    places.length ? bars(places, { value: x => x.pots, label: x => x.label, href: x => x.href, note: x => `${x.pots} · ${pct(x.pots)}%` }) : null,
+    tot.pots ? storageCharts(places, d.manufacturers, storageTotals) : storageTotals,
     d.empty_storages ? h('p', { class: 'muted small', style: 'margin:10px 0 0' }, t('Пустых хранилищ: {0}', d.empty_storages)) : null);
 
   // one paint, several pots
   const rep = d.repeated;
+  const topRepeats = rep.top.length ? bars(rep.top, {
+    value: x => x.pots, label: x => `${x.name} · ${x.manufacturer}`, href: x => `#/paint/${x.id}`,
+    note: x => `×${x.pots}`, color: x => x.hex || null,
+  }) : null;
   const repeats = section(t('Несколько банок одной краски'),
     rep.paints
       ? h('p', { class: 'muted small', style: 'margin:0 0 10px' }, t('{0} с несколькими банками, лишних банок: {1}. В нескольких хранилищах сразу: {2}.', countPaints(rep.paints), rep.extra_pots, rep.spread))
       : h('p', { class: 'muted', style: 'margin:0' }, t('Повторов нет')),
-    rep.top.length ? bars(rep.top, {
-      value: x => x.pots, label: x => `${x.name} · ${x.manufacturer}`, href: x => `#/paint/${x.id}`,
-      note: x => `×${x.pots}`, color: x => x.hex || null,
-    }) : null);
+    repeatedLocations(rep.spread_paints, d.storages, topRepeats));
 
   // probably the same paint entered twice
   const twins = section(t('Возможные дубликаты записей'),
@@ -203,6 +214,9 @@ export async function viewStats(mount) {
   const baseBlock = colorBlock(baseCol, t('Базовые'), 'base');
   const metBlock = colorBlock(metCol, t('Металлики'), 'metallic');
   const colorPair = baseBlock || metBlock ? h('div', { class: 'palette-pair' }, baseBlock, metBlock) : null;
+  const colorAnalysis = d.colors.shades.length ? h('div', { class: 'stats-color-analysis' },
+    section(t('Цвет × Тип краски'), paintHeatmap(d.colors.matrix, paintsHref)),
+    section(t('Тон × Светлота'), shadePlot(d.colors.shades))) : null;
 
   const tidy = d.tidy || {};
   const tidyItems = [
@@ -220,7 +234,7 @@ export async function viewStats(mount) {
         h('div', { class: 'stat-value', style: 'color: var(--accent);' }, '✓'),
         h('div', { class: 'muted small' }, t('всё в порядке')));
 
-  const blocks = [where, makers, colorPair, tags, repeats, twins].filter(Boolean);
+  const blocks = [where, makers, colorPair, colorAnalysis, tags, repeats, twins].filter(Boolean);
   const sections = h('div', { class: 'stat-blocks' }, ...blocks);
 
   mount(h('div', { class: 'stats-view' }, pageHead(t('Статистика'), null),

@@ -602,6 +602,38 @@ _IS_METALLIC = """EXISTS (
     )
 )"""
 
+# Precedence for entries with several type tags. Application and solvent tags
+# (e.g. Airbrush and Alcohol-based) don't replace the paint's type.
+_PAINT_TYPE_TERMS = {
+    "metallic": {"металлик", "металлики", "metallic", "metallics", "metal"},
+    "oil": {"масляные", "масляная", "oil", "oils", "oilbrusher"},
+    "ink": {"чернила", "ink", "inks"},
+    "wash": {"проливка", "wash", "shade"},
+    "contrast": {"контраст", "contrast", "speedpaint", "xpress"},
+    "primer": {"грунт", "primer"},
+    "technical": {"техническая", "technical", "спецэффект", "special effect", "лак", "varnish"},
+    "layer": {"слой", "layer"},
+    "base": {"основа", "базовая", "base"},
+}
+PAINT_TYPES = ("base", "layer", "contrast", "wash", "metallic", "ink", "primer", "oil", "technical", "unspecified")
+
+
+def _paint_types(conn: sqlite3.Connection) -> dict[int, str]:
+    ordered_types = tuple(_PAINT_TYPE_TERMS)
+    priorities = {
+        term: rank for rank, terms in enumerate(_PAINT_TYPE_TERMS.values()) for term in terms
+    }
+    best: dict[int, int] = {}
+    for paint_id, term in conn.execute(
+        """SELECT pt.paint_id, py_lower(tn.name) FROM paint_tag pt JOIN tag_name tn USING (tag_id)
+           UNION ALL
+           SELECT pt.paint_id, py_lower(tk.keyword) FROM paint_tag pt JOIN tag_keyword tk USING (tag_id)"""
+    ):
+        rank = priorities.get(term)
+        if rank is not None and rank < best.get(paint_id, len(ordered_types)):
+            best[paint_id] = rank
+    return {paint_id: ordered_types[rank] for paint_id, rank in best.items()}
+
 
 # list orders; ties always fall back to manufacturer + name so the list is stable
 _ORDER = {
@@ -628,6 +660,7 @@ def list_paints(
     no_barcode: bool = False,
     palette: str | None = None,
     color_group: str | None = None,
+    paint_type: str | None = None,
     at_hand: bool | None = None,
     in_stock: bool | None = None,
     barcode: str | None = None,
@@ -684,7 +717,11 @@ def list_paints(
     if where:
         sql += " WHERE " + " AND ".join(where)
     sql += " ORDER BY " + _ORDER.get(sort, _ORDER["maker"])
-    return _assemble_paints(conn, conn.execute(sql, params).fetchall())
+    rows = conn.execute(sql, params).fetchall()
+    if paint_type:
+        types = _paint_types(conn)
+        rows = [r for r in rows if types.get(r["id"], "unspecified") == paint_type]
+    return _assemble_paints(conn, rows)
 
 
 def get_paint(conn: sqlite3.Connection, paint_id: int) -> dict:
@@ -1266,6 +1303,18 @@ def stats(conn: sqlite3.Connection) -> dict:
     loose = conn.execute(
         "SELECT count(*) AS paints, coalesce(sum(quantity), 0) AS pots FROM paint_location WHERE storage_id IS NULL"
     ).fetchone()
+    storage_makers: dict[int | None, list[dict]] = {}
+    for r in conn.execute(
+        """SELECT l.storage_id, m.id, m.name, sum(l.quantity) AS pots
+           FROM paint_location l JOIN paint p ON p.id = l.paint_id
+           JOIN manufacturer m ON m.id = p.manufacturer_id
+           GROUP BY l.storage_id, m.id ORDER BY pots DESC, m.name, m.id"""
+    ):
+        storage_makers.setdefault(r["storage_id"], []).append(
+            {"id": r["id"], "name": r["name"], "pots": r["pots"]}
+        )
+    for storage in storages:
+        storage["manufacturers"] = storage_makers.get(storage["id"], [])
 
     # one paint, several pots
     repeated = [dict(r) for r in conn.execute(
@@ -1278,7 +1327,23 @@ def stats(conn: sqlite3.Connection) -> dict:
         """SELECT count(*), coalesce(sum(pots - 1), 0)
            FROM (SELECT sum(quantity) AS pots FROM paint_location GROUP BY paint_id HAVING pots >= 2)"""
     ).fetchone()
-    spread = one("SELECT count(*) FROM (SELECT 1 FROM paint_location GROUP BY paint_id HAVING count(*) > 1)")
+    spread_paints: dict[int, dict] = {}
+    for r in conn.execute(
+        """WITH spread AS (
+               SELECT paint_id, sum(quantity) AS pots FROM paint_location
+               GROUP BY paint_id HAVING count(*) > 1
+           )
+           SELECT p.id, p.name, p.code, m.name AS manufacturer, spread.pots, l.storage_id, l.quantity
+           FROM spread JOIN paint p ON p.id = spread.paint_id
+           JOIN manufacturer m ON m.id = p.manufacturer_id
+           JOIN paint_location l ON l.paint_id = p.id
+           ORDER BY spread.pots DESC, p.name, p.id, l.quantity DESC, l.storage_id"""
+    ):
+        paint = spread_paints.setdefault(r["id"], {
+            "id": r["id"], "name": r["name"], "code": r["code"],
+            "manufacturer": r["manufacturer"], "pots": r["pots"], "locations": [],
+        })
+        paint["locations"].append({"storage_id": r["storage_id"], "pots": r["quantity"]})
 
     # probably the same paint entered twice: same manufacturer and name, another code or barcode
     groups: dict[tuple[int, str], list[dict]] = {}
@@ -1306,14 +1371,13 @@ def stats(conn: sqlite3.Connection) -> dict:
            FROM tag t JOIN paint_tag pt ON pt.tag_id = t.id GROUP BY t.id ORDER BY paints DESC, t.id""")]
 
     # color spectrum / palette distribution (Base vs Metallic)
-    def _build_palette(rows: list[sqlite3.Row]) -> dict:
+    def _build_palette(rows: list[tuple[sqlite3.Row, tuple[float, float, float] | None]]) -> dict:
         color_map: dict[str, dict] = {
             gid: {"id": gid, "name": ru, "name_en": en, "color": swatch, "paints": 0, "pots": 0, "samples": []}
             for gid, ru, en, swatch in COLOR_SPECTRUM
         }
         has_color_count = 0
-        for r in rows:
-            hsl = _hex_to_hsl(r["hex"])
+        for r, hsl in rows:
             if hsl is None:
                 continue
             has_color_count += 1
@@ -1338,15 +1402,31 @@ def stats(conn: sqlite3.Connection) -> dict:
             "groups": color_groups,
         }
 
-    base_rows: list[sqlite3.Row] = []
-    met_rows: list[sqlite3.Row] = []
+    base_rows = []
+    met_rows = []
+    types = _paint_types(conn)
+    matrix: dict[str, dict[str, dict[str, int]]] = {gid: {} for gid, *_ in COLOR_SPECTRUM}
+    shades = []
     for r in conn.execute(
         f"""SELECT p.id, p.name, p.code, p.hex, m.name AS manufacturer,
                    {_TOTAL} AS pots, {_IS_METALLIC} AS metallic
            FROM paint p JOIN manufacturer m ON m.id = p.manufacturer_id
            ORDER BY p.name"""
     ):
-        (met_rows if r["metallic"] else base_rows).append(r)
+        hsl = _hex_to_hsl(r["hex"])
+        (met_rows if r["metallic"] else base_rows).append((r, hsl))
+        if hsl is None:
+            continue
+        hue, saturation, lightness = hsl
+        group = _classify_paint_color(*hsl)
+        paint_type = types.get(r["id"], "unspecified")
+        cell = matrix[group].setdefault(paint_type, {"paints": 0, "in_stock": 0})
+        cell["paints"] += 1
+        cell["in_stock"] += int(r["pots"] > 0)
+        shades.append({
+            "id": r["id"], "name": r["name"], "manufacturer": r["manufacturer"], "hex": r["hex"],
+            "hue": round(hue, 2) if saturation >= 14 else None, "lightness": round(lightness, 2),
+        })
 
     base_palette = _build_palette(base_rows)
     met_palette = _build_palette(met_rows)
@@ -1359,7 +1439,11 @@ def stats(conn: sqlite3.Connection) -> dict:
         "storages": storages,
         "empty_storages": sum(1 for x in storages if x["pots"] == 0),
         "without_storage": {"paints": loose["paints"], "pots": loose["pots"]},
-        "repeated": {"paints": rep_paints, "extra_pots": rep_extra, "top": repeated, "spread": spread},
+        "without_storage_manufacturers": storage_makers.get(None, []),
+        "repeated": {
+            "paints": rep_paints, "extra_pots": rep_extra, "top": repeated,
+            "spread": len(spread_paints), "spread_paints": list(spread_paints.values()),
+        },
         "possible_duplicates": twins[:20],
         "possible_duplicates_total": len(twins),
         "manufacturers": makers,
@@ -1370,6 +1454,12 @@ def stats(conn: sqlite3.Connection) -> dict:
             "groups": base_palette["groups"],
             "base": base_palette,
             "metallic": met_palette,
+            "matrix": {
+                "types": PAINT_TYPES,
+                "groups": [{"id": gid, "name": ru, "color": color, "cells": matrix[gid]}
+                           for gid, ru, _, color in COLOR_SPECTRUM],
+            },
+            "shades": shades,
         },
         "tidy": {
             "no_tag": one("SELECT count(*) FROM paint p WHERE NOT EXISTS (SELECT 1 FROM paint_tag WHERE paint_id = p.id)"),
