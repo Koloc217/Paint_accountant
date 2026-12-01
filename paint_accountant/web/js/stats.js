@@ -58,9 +58,34 @@ export async function viewStats(mount) {
     d.possible_duplicates_total > d.possible_duplicates.length
       ? h('p', { class: 'muted small', style: 'margin:10px 0 0' }, t('и ещё {0}', d.possible_duplicates_total - d.possible_duplicates.length)) : null);
 
-  const makers = d.manufacturers.length ? section(t('По производителям'), bars(d.manufacturers, {
-    value: x => x.pots, label: x => x.name, note: x => `${countPaints(x.paints)} · ${countPots(x.pots)}`,
-  })) : null;
+  const stockSeries = [
+    { key: 'in_stock', label: t('Есть в наличии'), inStock: true },
+    { key: 'out_of_stock', label: t('Закончились'), inStock: false },
+  ];
+  const maxMakerPaints = Math.max(1, ...d.manufacturers.map(m => m.paints));
+  const makerRows = [...d.manufacturers].sort((a, b) => b.out_of_stock - a.out_of_stock).map(m => {
+    const segments = stockSeries.map(({ key, label, inStock }) => ({
+      key, count: m[key],
+      href: paintsHref({ manufacturer_id: m.id, in_stock: inStock }),
+      title: `${m.name} · ${label} · ${countPaints(m[key])}`,
+    }));
+    return h('div', { class: 'stock-chart-row' },
+      h('div', { class: 'stock-chart-header' },
+        h('span', { class: 'bar-label' }, m.name),
+        h('span', { class: 'stock-chart-counts' }, segments.map(s => h(s.count ? 'a' : 'span', {
+          class: `stock-chart-count ${s.key}`, href: s.count ? s.href : null,
+          'aria-label': s.title,
+        }, s.count)))),
+      h('div', { class: 'stock-chart-track' }, segments.filter(s => s.count).map(s => h('a', {
+        class: `stock-chart-segment ${s.key}`, href: s.href,
+        title: s.title, 'aria-label': s.title, tabindex: '-1',
+        style: `width:${100 * s.count / maxMakerPaints}%`,
+      }))));
+  });
+  const makers = makerRows.length ? section(t('Наличие по производителям'),
+    h('div', { class: 'stock-chart-legend muted small' },
+      stockSeries.map(s => h('span', { class: `stock-chart-count ${s.key}` }, s.label))),
+    h('div', { class: 'stock-chart' }, makerRows)) : null;
 
   const tags = d.tags.length ? section(t('По тегам'), bars(d.tags, {
     value: x => x.paints, label: x => x.name, color: x => x.color,

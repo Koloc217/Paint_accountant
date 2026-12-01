@@ -41,6 +41,13 @@ def test_busiest_storage_repeats_and_spread(client):
     assert d["repeated"]["top"][0]["id"] == a["id"] and d["repeated"]["top"][0]["pots"] == 4
     assert d["repeated"]["spread"] == 1  # Nuln Oil lies in two storages
     assert d["manufacturers"][0]["name"] == "Citadel"
+    makers = {maker["name"]: maker for maker in d["manufacturers"]}
+    assert (makers["Citadel"]["in_stock"], makers["Citadel"]["out_of_stock"]) == (1, 0)
+    assert (makers["Vallejo"]["in_stock"], makers["Vallejo"]["out_of_stock"]) == (2, 0)
+    assert (makers["AK"]["in_stock"], makers["AK"]["out_of_stock"]) == (0, 1)
+
+    gone = client.get("/api/paints", params={"manufacturer_id": makers["AK"]["id"], "in_stock": False})
+    assert gone.status_code == 200 and [paint["name"] for paint in gone.json()] == ["Gone"]
 
 
 def test_possible_duplicates_and_tidy(client):

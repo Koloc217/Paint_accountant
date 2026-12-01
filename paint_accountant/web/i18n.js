@@ -104,7 +104,7 @@ const EN = {
   "Одинаковые производитель и название, но отдельные записи (код, штрихкод). Откройте краску и нажмите «Объединить».": "Same manufacturer and name, but separate records (code, barcode). Open a paint and press “Merge”.",
   "Не нашлось": "None found",
   "и ещё {0}": "and {0} more",
-  "По производителям": "By manufacturer",
+  "Наличие по производителям": "Stock by manufacturer",
   "По тегам": "By tag",
   "Цветовая палитра": "Color palette",
   "Базовые": "Base",

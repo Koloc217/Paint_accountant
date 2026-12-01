@@ -1293,7 +1293,9 @@ def stats(conn: sqlite3.Connection) -> dict:
     twins.sort(key=lambda g: (g["manufacturer"].lower(), g["name"].lower()))
 
     makers = [dict(r) for r in conn.execute(
-        """SELECT m.id, m.name, count(DISTINCT p.id) AS paints, coalesce(sum(l.quantity), 0) AS pots
+        """SELECT m.id, m.name, count(DISTINCT p.id) AS paints, coalesce(sum(l.quantity), 0) AS pots,
+                  count(DISTINCT l.paint_id) AS in_stock,
+                  count(DISTINCT p.id) - count(DISTINCT l.paint_id) AS out_of_stock
            FROM manufacturer m JOIN paint p ON p.manufacturer_id = m.id
            LEFT JOIN paint_location l ON l.paint_id = p.id
            GROUP BY m.id ORDER BY pots DESC, paints DESC, m.name""")]
