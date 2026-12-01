@@ -5,13 +5,14 @@ import { segButtons } from './shared.js';
 const MAKER_COLORS = ['#487bc6', '#bc5b38', '#518443', '#a15ca2', '#b28830', '#277c7d'];
 const share = new Intl.NumberFormat(LANG, { style: 'percent', maximumFractionDigits: 1 });
 
-export function storageCharts(places, makers, totals) {
+export function storageCharts(places, makers, totals, paintsHref) {
   const stockedMakers = makers.filter(m => m.pots);
   const leaders = stockedMakers.slice(0, MAKER_COLORS.length);
   const colors = new Map(leaders.map((m, i) => [m.id, MAKER_COLORS[i]]));
   const legend = h('div', { class: 'storage-mix-legend muted small' },
-    leaders.map(m => h('span', {
+    leaders.map(m => h('a', {
       class: 'stock-chart-count', style: `--stock-color:${colors.get(m.id)}`,
+      href: paintsHref({ manufacturer_id: m.id }),
     }, m.name)),
     stockedMakers.length > leaders.length ? h('span', {
       class: 'stock-chart-count', style: '--stock-color:var(--muted)',
@@ -21,6 +22,7 @@ export function storageCharts(places, makers, totals) {
     const other = p.pots - segments.reduce((sum, m) => sum + m.pots, 0);
     if (other) segments.push({ name: t('Остальные производители'), pots: other });
     const makerLabel = m => `${m.name} · ${countPots(m.pots)} · ${share.format(m.pots / p.pots)}`;
+    const storageFilter = p.storageId === null ? { no_storage: true } : { storage_id: p.storageId };
 
     return h('div', null,
       h('div', { class: 'stock-chart-header' },
@@ -36,7 +38,7 @@ export function storageCharts(places, makers, totals) {
         h('summary', null, t('Состав по производителям')),
         h('ul', null, p.manufacturers.map(m => h('li', {
           class: 'stock-chart-count', style: `--stock-color:${colors.get(m.id) || 'var(--muted)'}`,
-        }, makerLabel(m))))));
+        }, h('a', { href: paintsHref({ manufacturer_id: m.id, ...storageFilter }) }, makerLabel(m)))))));
   }));
   const options = [['total', t('Всего банок')], ['mix', t('Состав по производителям')]];
   const mode = segButtons(t('Режим статистики хранилищ'), options, 'total', value => {

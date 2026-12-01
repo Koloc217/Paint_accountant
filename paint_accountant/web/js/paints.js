@@ -456,10 +456,12 @@ export async function viewPaints(mount, query) {
     const paintType = params.get('paint_type');
     const tagIds = new Set(params.getAll('tag_id'));
     const maker = params.get('manufacturer_id');
+    const storage = params.get('storage_id');
     f = {
       ...newFilters(),
       sort: filters.sort,
       maker: makers.some(item => String(item.id) === maker) ? maker : '',
+      storage: params.get('no_storage') === 'true' ? 'none' : storage || '',
       tags: new Set(tags.filter(tag => tagIds.has(String(tag.id))).map(tag => tag.id)),
       stock: stock === 'true' ? 'in' : stock === 'false' ? 'out' : '',
       noTags: params.get('no_tags') === 'true',

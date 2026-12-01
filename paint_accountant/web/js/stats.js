@@ -32,17 +32,17 @@ export async function viewStats(mount) {
   // where the pots lie
   const places = d.storages.map(s => ({
     label: (s.at_hand ? '✋ ' : '📦 ') + s.name, pots: s.pots, href: `#/storage/${s.id}`,
-    manufacturers: s.manufacturers,
+    storageId: s.id, manufacturers: s.manufacturers,
   }));
   if (d.without_storage.pots) places.push({
     label: t('без хранилища'), pots: d.without_storage.pots, href: null,
-    manufacturers: d.without_storage_manufacturers,
+    storageId: null, manufacturers: d.without_storage_manufacturers,
   });
   const storageTotals = places.length ? bars(places, {
     value: x => x.pots, label: x => x.label, href: x => x.href, note: x => `${x.pots} · ${pct(x.pots)}%`,
   }) : null;
   const where = section(t('Где лежат банки'),
-    tot.pots ? storageCharts(places, d.manufacturers, storageTotals) : storageTotals,
+    tot.pots ? storageCharts(places, d.manufacturers, storageTotals, paintsHref) : storageTotals,
     d.empty_storages ? h('p', { class: 'muted small', style: 'margin:10px 0 0' }, t('Пустых хранилищ: {0}', d.empty_storages)) : null);
 
   // one paint, several pots
