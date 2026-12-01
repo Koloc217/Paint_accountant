@@ -1,5 +1,6 @@
 import { LANG, paintTypeName, t } from '../i18n.js';
 import { countPaints, countPots, h } from './core.js';
+import { segButtons } from './shared.js';
 
 const MAKER_COLORS = ['#487bc6', '#bc5b38', '#518443', '#a15ca2', '#b28830', '#277c7d'];
 const share = new Intl.NumberFormat(LANG, { style: 'percent', maximumFractionDigits: 1 });
@@ -37,15 +38,15 @@ export function storageCharts(places, makers, totals) {
           class: 'stock-chart-count', style: `--stock-color:${colors.get(m.id) || 'var(--muted)'}`,
         }, makerLabel(m))))));
   }));
-  const mode = h('select', {
-    class: 'input', 'aria-label': t('Режим статистики хранилищ'),
-    onchange: e => {
-      const byMaker = e.target.value === 'mix';
-      totals.hidden = byMaker;
-      mix.hidden = !byMaker;
-    },
-  }, h('option', { value: 'total' }, t('Всего банок')),
-  h('option', { value: 'mix' }, t('Состав по производителям')));
+  const options = [['total', t('Всего банок')], ['mix', t('Состав по производителям')]];
+  const mode = segButtons(t('Режим статистики хранилищ'), options, 'total', value => {
+    const byMaker = value === 'mix';
+    totals.hidden = byMaker;
+    mix.hidden = !byMaker;
+    mode.querySelectorAll('button').forEach((button, i) => {
+      button.setAttribute('aria-pressed', String(options[i][0] === value));
+    });
+  });
   return h('div', { class: 'stats-chart-layout' }, mode, totals, mix);
 }
 
