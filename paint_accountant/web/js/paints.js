@@ -54,7 +54,7 @@ function setViewMode(mode) {
 const tableOn = () => wideScreen.matches && viewMode() === 'table';
 
 export const newFilters = () => ({
-  q: '', storage: '', maker: '', tags: new Set(), noTags: false, atHand: false,
+  q: '', storage: '', maker: '', series: '', tags: new Set(), noTags: false, atHand: false,
   stock: '', noColor: false, noBarcode: false, palette: '', colorGroup: '', paintType: '', sort: savedSort(),
 });
 export const filters = newFilters();          // the main paint list
@@ -68,7 +68,7 @@ function resetFiltersOf(f) {
 export function resetListFilters() { resetFiltersOf(filters); }
 
 function anyFilterIn(f, storageId = null) {
-  return Boolean(f.q.trim() || (!storageId && f.storage) || f.maker || f.tags.size ||
+  return Boolean(f.q.trim() || (!storageId && f.storage) || f.maker || f.series || f.tags.size ||
     f.noTags || f.atHand || f.stock || f.noColor || f.noBarcode || f.palette || f.colorGroup || f.paintType);
 }
 
@@ -95,7 +95,7 @@ function paintTable(paints, { storageId = null, sel = null, f, onSort }) {
       picking ? h('td', { class: 'pick-cell' }, h('span', { class: 'pick-box', 'aria-hidden': 'true' })) : null,
       h('td', { class: 'sw-cell' }, swatch(p.hex)),
       h('td', null, h('a', { class: 't-name', href: `#/paint/${p.id}` }, p.name)),
-      h('td', null, p.manufacturer),
+      h('td', null, p.manufacturer, p.series ? h('div', { class: 'muted small' }, p.series) : null),
       h('td', { class: 'muted' }, p.code || ''),
       storageId ? null : h('td', null, locationsText(p)),
       h('td', null, h('span', { class: 'paint-tags' },
@@ -137,7 +137,7 @@ function paintTable(paints, { storageId = null, sel = null, f, onSort }) {
  * and by a storage page (storageId: only paints in it; +/- and counts work in that storage).
  */
 export function paintBrowser({
-  f, storageId = null, tags, storages, makers, emptyText, emptyBig = null, onFabHref = null,
+  f, storageId = null, tags, storages, makers, series, emptyText, emptyBig = null, onFabHref = null,
   onReset = () => { resetFiltersOf(f); render(); },
 }) {
   // forget filters that point to deleted tags/storages/manufacturers
@@ -250,11 +250,22 @@ export function paintBrowser({
     storages.map(s => h('option', { value: String(s.id) }, s.name + (s.at_hand ? t(' · под рукой') : ''))));
   if (storageSel) storageSel.value = f.storage;
 
-  const makerSel = h('select', { class: 'input', 'aria-label': t('Производитель'), onchange: e => { f.maker = e.target.value; refresh(); } },
+  const makerSel = h('select', { class: 'input', 'aria-label': t('Производитель'), onchange: e => { f.maker = e.target.value; drawSeriesFilter(); refresh(); } },
     h('option', { value: '' }, t('Все производители')),
     makers.filter(m => m.paint_count > 0 || String(m.id) === f.maker)
       .map(m => h('option', { value: String(m.id) }, storageId ? m.name : `${m.name} (${m.paint_count})`)));
   makerSel.value = f.maker;
+  const seriesSel = h('select', { class: 'input', 'aria-label': t('Серия'),
+    onchange: e => { f.series = e.target.value; refresh(); } });
+  function drawSeriesFilter() {
+    const items = series.filter(s => !f.maker || String(s.manufacturer_id) === f.maker);
+    if (f.series !== 'none' && !items.some(s => String(s.id) === f.series)) f.series = '';
+    seriesSel.replaceChildren(h('option', { value: '' }, t('Все серии')),
+      h('option', { value: 'none' }, t('Без серии')),
+      ...items.map(s => h('option', { value: String(s.id) }, f.maker ? s.name : s.manufacturer + ' · ' + s.name)));
+    seriesSel.value = f.series;
+  }
+  drawSeriesFilter();
 
   const stockSel = h('select', { class: 'input', 'aria-label': t('Наличие'), onchange: e => { f.stock = e.target.value; refresh(); } },
     h('option', { value: '' }, t('Любое наличие')),
@@ -338,6 +349,8 @@ export function paintBrowser({
     if (storageId) params.set('storage_id', storageId);
     else if (f.storage === 'none') params.set('no_storage', 'true');
     else if (f.storage) params.set('storage_id', f.storage);
+    if (f.series === 'none') params.set('no_series', 'true');
+    else if (f.series) params.set('series_id', f.series);
     if (f.maker) params.set('manufacturer_id', f.maker);
     if (f.noTags) params.set('no_tags', 'true');
     else f.tags.forEach(id => params.append('tag_id', id));
@@ -392,7 +405,7 @@ export function paintBrowser({
   document.addEventListener('paints-changed', updateSummary);
   onLeave(() => document.removeEventListener('paints-changed', updateSummary));
 
-  const selects = [storageSel, stockSel, makerSel, sortSel].filter(Boolean);
+  const selects = [storageSel, stockSel, makerSel, seriesSel, sortSel].filter(Boolean);
   const el = h('div', null,
     h('div', { class: 'filters' }, search, h('div', { class: 'filter-row' }, selects), chips),
     summary,
@@ -446,7 +459,7 @@ async function exportDialog(params, filtered) {
 }
 
 export async function viewPaints(mount, query) {
-  const [tags, storages, makers] = await Promise.all([api('GET', '/tags'), api('GET', '/storages'), api('GET', '/manufacturers')]);
+  const [tags, storages, makers, series] = await Promise.all([api('GET', '/tags'), api('GET', '/storages'), api('GET', '/manufacturers'), api('GET', '/series')]);
   let f = filters;
   if (query) {
     const params = new URLSearchParams(query);
@@ -460,6 +473,7 @@ export async function viewPaints(mount, query) {
     f = {
       ...newFilters(),
       sort: filters.sort,
+      series: params.get('no_series') === 'true' ? 'none' : params.get('series_id') || '',
       maker: makers.some(item => String(item.id) === maker) ? maker : '',
       storage: params.get('no_storage') === 'true' ? 'none' : storage || '',
       tags: new Set(tags.filter(tag => tagIds.has(String(tag.id))).map(tag => tag.id)),
@@ -475,7 +489,7 @@ export async function viewPaints(mount, query) {
   const fab = h('a', { class: 'fab', href: '#/paint/new', 'aria-label': t('Добавить краску'), title: t('Добавить краску') });
   fab.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="4.5" x2="12" y2="19.5"></line><line x1="4.5" y1="12" x2="19.5" y2="12"></line></svg>';
   const browser = paintBrowser({
-    f, tags, storages, makers,
+    f, tags, storages, makers, series,
     onReset: query ? () => { resetListFilters(); location.hash = '#/'; } : undefined,
     onFabHref: f => { fab.href = f.storage && f.storage !== 'none' ? `#/paint/new?storage=${f.storage}` : '#/paint/new'; },
     emptyBig: () => h('div', { class: 'empty-big' },

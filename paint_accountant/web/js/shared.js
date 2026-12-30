@@ -260,7 +260,7 @@ function paintRow(p, storageId, sel = null) {
     minus.hidden = plus.hidden = spread;
     minus.disabled = n === 0;
     row.classList.toggle('out', n === 0);
-    const parts = [p.manufacturer, p.code].filter(Boolean);
+    const parts = [p.manufacturer, p.series, p.code].filter(Boolean);
     if (!storageId) parts.push(locationsText(p));
     else if (p.quantity > n) parts.push(t('всего {0}', p.quantity));
     meta.textContent = parts.join(' · ');

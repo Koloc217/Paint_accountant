@@ -47,6 +47,14 @@ Paint_accountant/
 
 API: `GET /api/export/paints.md?level=short|full&lang=ru|en&download=true`, with the same filters as `/api/paints`.
 
+### Paint series
+
+Each manufacturer can have its own series. Use **Catalogs → Series** or **New series** in a paint card.
+Series are optional. Existing paints stay unassigned after migration. Changing manufacturer clears the
+old series. To remove a series, first unassign its paints. Use the **No series** filter to review
+unassigned paints. Search, CSV and Markdown exports include the series. Series names are independent
+of tags and are not used to infer HEX values.
+
 ### Filling missing HEX colors (`scripts/fill_hex.py`)
 
 If you added paints without HEX color codes (or imported them by barcode/photo), you can fill in missing colors automatically from community miniature paint catalogs (`Arcturus5404/miniature-paints`, `WarHub/warhub-catalog`, `ArturSkowronski/minipainter`, `PauloSalum/paint-equivalents`, plus curated boxed sets).

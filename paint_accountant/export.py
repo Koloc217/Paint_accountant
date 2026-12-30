@@ -64,6 +64,8 @@ def _base(p: dict, lang: str) -> list[str]:
     """name (code), #hex, tags — the parts every line starts with."""
     name = p["name"] + (f" ({p['code']})" if p["code"] else "")
     parts = [name]
+    if p.get("series"):
+        parts.append(p["series"])
     if p["hex"]:
         parts.append(p["hex"])
     if p["tags"]:

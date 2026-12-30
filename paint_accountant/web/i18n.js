@@ -50,6 +50,16 @@ export function localizeBuiltins(data) {
 
 // noinspection JSNonASCIINames,NonAsciiCharacters
 const EN = {
+  "Серия": "Series",
+  "Серии ({0})": "Series ({0})",
+  "Краски по сериям": "Paints by series",
+  "Все серии": "All series",
+  "Без серии": "No series",
+  "Название серии": "Series name",
+  "＋ Новая серия…": "＋ New series…",
+  "Серия добавлена": "Series added",
+  "Удалить серию «{0}»?": "Delete series “{0}”?",
+  "Добавьте серию или отмените ввод": "Add the series or cancel entry",
   "🔍 Похожие": "🔍 Similar",
   "Базовая": "Base",
   "Похожие": "Similar",

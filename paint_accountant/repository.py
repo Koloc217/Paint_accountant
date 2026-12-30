@@ -68,7 +68,7 @@ def _like_pattern(text: str) -> str:
 
 
 # what the search looks through, per word of the query
-_SEARCH_FIELDS = ("py_lower(p.name)", "py_lower(m.name)", "py_lower(ifnull(p.code, ''))", "ifnull(p.barcode, '')")
+_SEARCH_FIELDS = ("py_lower(ifnull(s.name, ''))", "py_lower(p.name)", "py_lower(m.name)", "py_lower(ifnull(p.code, ''))", "ifnull(p.barcode, '')")
 # a code without its dots, dashes and spaces: "70950" finds "70.950", "xf1" finds "XF-1"
 _CODE_SQUASHED = ("replace(replace(replace(replace(py_lower(ifnull(p.code, '')), '.', ''), '-', ''), ' ', ''), '/', '')")
 _SEARCH_TAG = ("EXISTS (SELECT 1 FROM paint_tag pt JOIN tag_name tn ON tn.tag_id = pt.tag_id"
@@ -103,15 +103,15 @@ def _paint_key(name: str) -> str:
 
 
 def _unique_counts(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> dict[Any, int]:
-    """How many different paints each group has; `sql` yields (grp, manufacturer_id, name, code).
+    """How many different paints each group has; `sql` yields (grp, manufacturer_id, series_id, name, code).
 
     The same paint entered twice (same manufacturer and name) counts once. Same name with
     different codes are different paints (Vallejo "Black" 70.950 and 72.051); an entry
     without a code joins the others of that name.
     """
     codes: dict[Any, dict[tuple, set]] = {}
-    for grp, maker_id, name, code in conn.execute(sql, params):
-        per_name = codes.setdefault(grp, {}).setdefault((maker_id, _paint_key(name)), set())
+    for grp, maker_id, series_id, name, code in conn.execute(sql, params):
+        per_name = codes.setdefault(grp, {}).setdefault((maker_id, series_id, _paint_key(name)), set())
         code = _paint_key(code or "").replace(" ", "")
         if code:
             per_name.add(code)
@@ -125,10 +125,10 @@ def _set_unique_counts(rows: list[dict], conn: sqlite3.Connection, sql: str) -> 
     return rows
 
 
-_STORAGE_PAINTS = """SELECT l.storage_id, p.manufacturer_id, p.name, p.code
+_STORAGE_PAINTS = """SELECT l.storage_id, p.manufacturer_id, p.series_id, p.name, p.code
                      FROM paint_location l JOIN paint p ON p.id = l.paint_id"""
-_MANUFACTURER_PAINTS = "SELECT manufacturer_id, manufacturer_id, name, code FROM paint"
-_TAG_PAINTS = """SELECT pt.tag_id, p.manufacturer_id, p.name, p.code
+_MANUFACTURER_PAINTS = "SELECT manufacturer_id, manufacturer_id, series_id, name, code FROM paint"
+_TAG_PAINTS = """SELECT pt.tag_id, p.manufacturer_id, p.series_id, p.name, p.code
                  FROM paint_tag pt JOIN paint p ON p.id = pt.paint_id"""
 
 
@@ -449,10 +449,60 @@ def update_manufacturer(conn: sqlite3.Connection, manufacturer_id: int, changes:
 
 def delete_manufacturer(conn: sqlite3.Connection, manufacturer_id: int) -> None:
     m = get_manufacturer(conn, manufacturer_id)
+    if conn.execute("SELECT 1 FROM series WHERE manufacturer_id=?", (manufacturer_id,)).fetchone():
+        raise Conflict("manufacturer still has series")
     if m["paint_count"]:
         raise Conflict(f"manufacturer '{m['name']}' still has {m['paint_count']} paints")
     with conn:
         conn.execute("DELETE FROM manufacturer WHERE id = ?", (manufacturer_id,))
+
+
+def list_series(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(row) for row in conn.execute("""
+        SELECT s.id, s.name, s.manufacturer_id, m.name AS manufacturer, count(p.id) AS paint_count
+        FROM series s JOIN manufacturer m ON m.id = s.manufacturer_id
+        LEFT JOIN paint p ON p.series_id = s.id
+        GROUP BY s.id ORDER BY py_lower(m.name), py_lower(s.name)
+    """)]
+
+
+def save_series(conn: sqlite3.Connection, name: str, *, manufacturer_id: int | None = None,
+                series_id: int | None = None) -> dict:
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if series_id is not None:
+            row = conn.execute("SELECT manufacturer_id FROM series WHERE id=?", (series_id,)).fetchone()
+            if not row:
+                raise NotFound("series not found")
+            manufacturer_id = row[0]
+        elif not conn.execute("SELECT 1 FROM manufacturer WHERE id=?", (manufacturer_id,)).fetchone():
+            raise InvalidReference("unknown manufacturer")
+        if conn.execute("""SELECT 1 FROM series WHERE manufacturer_id=?
+                           AND py_lower(name)=py_lower(?) AND id IS NOT ?""",
+                        (manufacturer_id, name, series_id)).fetchone():
+            raise Conflict("series already exists")
+        if series_id is None:
+            series_id = conn.execute("INSERT INTO series(manufacturer_id,name) VALUES (?,?)",
+                                     (manufacturer_id, name)).lastrowid
+        else:
+            conn.execute("UPDATE series SET name=? WHERE id=?", (name, series_id))
+        return next(s for s in list_series(conn) if s["id"] == series_id)
+
+
+def delete_series(conn: sqlite3.Connection, series_id: int) -> None:
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM paint WHERE series_id=?", (series_id,)).fetchone():
+            raise Conflict("series still has paints")
+        if not conn.execute("DELETE FROM series WHERE id=?", (series_id,)).rowcount:
+            raise NotFound("series not found")
+
+
+def _check_series(conn, maker_id, series_id):
+    if series_id is not None and not conn.execute(
+        "SELECT 1 FROM series WHERE id=? AND manufacturer_id=?", (series_id, maker_id)
+    ).fetchone():
+        raise InvalidReference("series does not belong to manufacturer")
 
 
 def _resolve_manufacturer(conn: sqlite3.Connection, manufacturer_id: int | None, name: str | None) -> int:
@@ -486,15 +536,16 @@ def _check_refs(conn: sqlite3.Connection, storage_id: int | None, tag_ids: Itera
 
 
 def _check_paint_unique(
-    conn: sqlite3.Connection, manufacturer_id: int, name: str, code: str | None, exclude_id: int | None = None
+    conn: sqlite3.Connection, manufacturer_id: int, name: str, code: str | None,
+    exclude_id: int | None = None, series_id: int | None = None
 ) -> None:
     row = conn.execute(
         """SELECT id FROM paint
            WHERE manufacturer_id = ?
-             AND py_lower(name) = py_lower(?)
+             AND series_id IS ? AND py_lower(name) = py_lower(?)
              AND py_lower(ifnull(code, '')) = py_lower(ifnull(?, ''))
              AND id IS NOT ?""",
-        (manufacturer_id, name, code, exclude_id),
+        (manufacturer_id, series_id, name, code, exclude_id),
     ).fetchone()
     if row:
         raise PaintExists(
@@ -570,6 +621,7 @@ def _assemble_paints(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[
                 "id": r["id"],
                 "uuid": r["uuid"],
                 "name": r["name"],
+                "series_id": r["series_id"], "series": r["series_name"],
                 "manufacturer": r["manufacturer_name"],
                 "manufacturer_id": r["manufacturer_id"],
                 "code": r["code"],
@@ -586,9 +638,10 @@ def _assemble_paints(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[
 
 
 _PAINT_SELECT = """
-    SELECT p.*, m.name AS manufacturer_name
+    SELECT p.*, m.name AS manufacturer_name, s.name AS series_name
     FROM paint p
     JOIN manufacturer m ON m.id = p.manufacturer_id
+    LEFT JOIN series s ON s.id = p.series_id
 """
 
 _TOTAL = "(SELECT coalesce(sum(quantity), 0) FROM paint_location WHERE paint_id = p.id)"
@@ -652,6 +705,8 @@ def list_paints(
     q: str | None = None,
     manufacturer: str | None = None,
     manufacturer_id: int | None = None,
+    series_id: int | None = None,
+    no_series: bool = False,
     storage_id: int | None = None,
     no_storage: bool = False,
     tag_ids: list[int] | None = None,
@@ -683,6 +738,11 @@ def list_paints(
     elif manufacturer:
         where.append("py_lower(m.name) = py_lower(?)")
         params.append(manufacturer.strip())
+    if no_series:
+        where.append("p.series_id IS NULL")
+    elif series_id is not None:
+        where.append("p.series_id = ?")
+        params.append(series_id)
     if no_storage:
         where.append("EXISTS (SELECT 1 FROM paint_location l WHERE l.paint_id = p.id AND l.storage_id IS NULL)")
     elif storage_id is not None:
@@ -1130,11 +1190,13 @@ def create_paint(conn: sqlite3.Connection, data: dict, storage_id: Any = AUTO,
     with conn:
         _check_refs(conn, None if storage_id is AUTO else storage_id, data.get("tag_ids"))
         manufacturer_id = _resolve_manufacturer(conn, data.get("manufacturer_id"), data.get("manufacturer"))
-        _check_paint_unique(conn, manufacturer_id, data["name"], data.get("code"))
+        series_id = data.get("series_id")
+        _check_series(conn, manufacturer_id, series_id)
+        _check_paint_unique(conn, manufacturer_id, data["name"], data.get("code"), series_id=series_id)
         _check_barcode_free(conn, data.get("barcode"))
         paint_id = conn.execute(
-            """INSERT INTO paint (name, manufacturer_id, code, barcode, hex) VALUES (?, ?, ?, ?, ?)""",
-            (data["name"], manufacturer_id, data.get("code"), data.get("barcode"), data.get("hex")),
+            """INSERT INTO paint (name, manufacturer_id, series_id, code, barcode, hex) VALUES (?, ?, ?, ?, ?, ?)""",
+            (data["name"], manufacturer_id, series_id, data.get("code"), data.get("barcode"), data.get("hex")),
         ).lastrowid
         _set_tags(conn, paint_id, data.get("tag_ids") or [])
         notice = None
@@ -1159,13 +1221,18 @@ def update_paint(conn: sqlite3.Connection, paint_id: int, changes: dict) -> dict
         _check_refs(conn, None, tag_ids)
         if manufacturer_id is not None or manufacturer_name is not None:
             changes["manufacturer_id"] = _resolve_manufacturer(conn, manufacturer_id, manufacturer_name)
-        if {"name", "manufacturer_id", "code"} & changes.keys():
+        maker = changes.get("manufacturer_id", current["manufacturer_id"])
+        if maker != current["manufacturer_id"]:
+            changes.setdefault("series_id", None)
+        series_id = changes.get("series_id", current["series_id"])
+        _check_series(conn, maker, series_id)
+        if {"name", "manufacturer_id", "code", "series_id"} & changes.keys():
             _check_paint_unique(
                 conn,
                 changes.get("manufacturer_id", current["manufacturer_id"]),
                 changes.get("name", current["name"]),
                 changes["code"] if "code" in changes else current["code"],
-                exclude_id=paint_id,
+                exclude_id=paint_id, series_id=series_id,
             )
         if changes.get("barcode"):
             _check_barcode_free(conn, changes["barcode"], exclude_id=paint_id)
@@ -1206,7 +1273,7 @@ def merge_paints(conn: sqlite3.Connection, keep_id: int, from_id: int, barcode: 
             changes["barcode"] = wanted
         if not keep["code"] and other["code"]:
             changes["code"] = other["code"]
-            _check_paint_unique(conn, keep["manufacturer_id"], keep["name"], other["code"], exclude_id=keep_id)
+            _check_paint_unique(conn, keep["manufacturer_id"], keep["name"], other["code"], exclude_id=keep_id, series_id=keep["series_id"])
         if not keep["hex"] and other["hex"]:
             changes["hex"] = other["hex"]
         if changes:
@@ -1357,10 +1424,10 @@ def stats(conn: sqlite3.Connection) -> dict:
     # probably the same paint entered twice: same manufacturer and name, another code or barcode
     groups: dict[tuple[int, str], list[dict]] = {}
     for r in conn.execute(
-        """SELECT p.id, p.manufacturer_id, m.name AS manufacturer, p.name, p.code, p.barcode,
+        """SELECT p.id, p.manufacturer_id, p.series_id, m.name AS manufacturer, p.name, p.code, p.barcode,
                   coalesce((SELECT sum(quantity) FROM paint_location WHERE paint_id = p.id), 0) AS pots
            FROM paint p JOIN manufacturer m ON m.id = p.manufacturer_id ORDER BY p.id"""):
-        groups.setdefault((r["manufacturer_id"], _paint_key(r["name"])), []).append(dict(r))
+        groups.setdefault((r["manufacturer_id"], r["series_id"], _paint_key(r["name"])), []).append(dict(r))
     twins = [{"manufacturer": g[0]["manufacturer"], "name": g[0]["name"],
               "paints": [{k: x[k] for k in ("id", "code", "barcode", "pots")} for x in g]}
              for g in groups.values() if len(g) > 1]
@@ -1456,6 +1523,7 @@ def stats(conn: sqlite3.Connection) -> dict:
         },
         "possible_duplicates": twins[:20],
         "possible_duplicates_total": len(twins),
+        "series": list_series(conn),
         "manufacturers": makers,
         "tags": tags,
         "colors": {

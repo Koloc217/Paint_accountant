@@ -255,7 +255,12 @@ export async function viewStats(mount) {
         h('div', { class: 'stat-value', style: 'color: var(--accent);' }, '✓'),
         h('div', { class: 'muted small' }, t('всё в порядке')));
 
-  const blocks = [where, tags, colorPair, colorAnalysis, repeats, twins, makers].filter(Boolean);
+  const assigned = d.series.filter(s => s.paint_count);
+  const seriesBlock = assigned.length ? section(t('Краски по сериям'), bars(assigned, {
+    value: s => s.paint_count, label: s => s.manufacturer + ' · ' + s.name,
+    href: s => paintsHref({ series_id: s.id }),
+  })) : null;
+  const blocks = [where, tags, colorPair, colorAnalysis, repeats, twins, seriesBlock, makers].filter(Boolean);
   const sections = h('div', { class: 'stat-blocks' }, ...blocks);
 
   mount(h('div', { class: 'stats-view' }, pageHead(t('Статистика'), null),

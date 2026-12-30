@@ -284,6 +284,20 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     ALTER TABLE storage_new RENAME TO storage;
     CREATE UNIQUE INDEX storage_default_uq ON storage (is_default) WHERE is_default = 1;
     """,
+    # v23: optional, manually assigned product ranges
+    """
+    CREATE TABLE series (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        manufacturer_id INTEGER NOT NULL REFERENCES manufacturer(id) ON DELETE CASCADE,
+        name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 100),
+        UNIQUE(manufacturer_id, name COLLATE NOCASE)
+    );
+    ALTER TABLE paint ADD COLUMN series_id INTEGER REFERENCES series(id) ON DELETE RESTRICT;
+    CREATE INDEX paint_series_idx ON paint(series_id);
+    DROP INDEX paint_identity_uq;
+    CREATE UNIQUE INDEX paint_identity_uq ON paint
+        (manufacturer_id, ifnull(series_id, 0), name COLLATE NOCASE, ifnull(code, ''));
+    """,
 ]
 
 SCHEMA_VERSION = BASELINE_VERSION + len(MIGRATIONS)

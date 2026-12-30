@@ -770,7 +770,12 @@ main:has(.action-bar) { padding-bottom: calc(76px + env(safe-area-inset-bottom))
 
 /* ---------- catalogs ---------- */
 
-.catalog-seg { margin-bottom: 12px; }
+.catalog-seg { margin-bottom: 12px; flex-wrap: wrap; }
+.cat-add.series-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+@media (max-width: 580px) {
+  .cat-add.series-add { grid-template-columns: minmax(0, 1fr) auto; }
+  .series-add select { grid-column: 1 / -1; }
+}
 .cat-add { display: flex; gap: 8px; align-items: center; }
 .cat-add .input { min-width: 0; }
 .cat-row {

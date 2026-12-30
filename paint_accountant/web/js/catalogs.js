@@ -9,11 +9,12 @@ import { filters, resetListFilters } from './paints.js';
 let catalogSection = 'makers';
 
 export async function viewCatalogs(mount) {
-  const [makers, tags] = await Promise.all([api('GET', '/manufacturers'), api('GET', '/tags')]);
+  const [makers, tags, series] = await Promise.all([api('GET', '/manufacturers'), api('GET', '/tags'), api('GET', '/series')]);
   const body = h('div', { class: 'card-list' });
-  const draw = () => body.replaceChildren(...(catalogSection === 'makers' ? manufacturersSection(makers) : tagsSection(tags)));
+  const draw = () => body.replaceChildren(...(catalogSection === 'makers' ? manufacturersSection(makers, series)
+    : catalogSection === 'series' ? seriesSection(makers, series) : tagsSection(tags)));
   const seg = h('div', { class: 'seg catalog-seg', role: 'group', 'aria-label': t('Раздел') },
-    [['makers', t('Производители ({0})', makers.length)], ['tags', t('Теги ({0})', tags.length)]].map(([value, label]) => {
+    [['makers', t('Производители ({0})', makers.length)], ['series', t('Серии ({0})', series.length)], ['tags', t('Теги ({0})', tags.length)]].map(([value, label]) => {
       const b = h('button', { type: 'button', 'data-section': value, 'aria-pressed': String(value === catalogSection) }, label);
       b.addEventListener('click', () => {
         catalogSection = value;
@@ -71,6 +72,7 @@ function deleteIcon(question, onConfirm) {
 function showPaintsOf(kind, id) {
   resetListFilters();
   if (kind === 'maker') filters.maker = String(id);
+  else if (kind === 'series') filters.series = String(id);
   else filters.tags.add(id);
   location.hash = '#/';
 }
@@ -101,7 +103,38 @@ function catRow({ lead, name, sub, count, onOpen, actions }) {
   return h('div', { class: 'cat-row' }, lead, info, h('span', { class: 'chev' }, '›'), actions);
 }
 
-function manufacturersSection(makers) {
+function seriesSection(makers, series) {
+  const maker = h('select', { class: 'input', required: true, 'aria-label': t('Производитель') },
+    h('option', { value: '' }, t('Выберите производителя')),
+    makers.map(m => h('option', { value: String(m.id) }, m.name)));
+  const add = addRow(t('Название серии'), async name => {
+    try {
+      await api('POST', '/series', { name, manufacturer_id: Number(maker.value) });
+      toast(t('Серия добавлена'), 'ok');
+      return true;
+    } catch (err) { toast(explain(err, t('Такое название уже есть')), 'err'); }
+  }, maker);
+  add.classList.add('series-add');
+  const rows = series.map(s => {
+    const name = editableName(s, {
+      save: value => api('PATCH', '/series/' + s.id, { name: value }),
+      label: t('Название серии'), maxlength: 100,
+    });
+    return catRow({
+      name, sub: s.manufacturer, count: s.paint_count, onOpen: () => showPaintsOf('series', s.id),
+      actions: h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'icon-btn', title: t('Переименовать'),
+          'aria-label': t('Переименовать'), onclick: name.edit }, '✎'),
+        s.paint_count ? null : deleteIcon({ title: t('Удалить серию «{0}»?', s.name) }, async () => {
+          try { await api('DELETE', '/series/' + s.id); render(); }
+          catch (err) { toast(explain(err), 'err'); }
+        })),
+    });
+  });
+  return [add, ...rows];
+}
+
+function manufacturersSection(makers, series) {
   const add = addRow(t('Новый производитель'), async name => {
     try {
       await api('POST', '/manufacturers', { name });
@@ -123,7 +156,7 @@ function manufacturersSection(makers) {
       onOpen: () => showPaintsOf('maker', m.id),
       actions: h('div', { class: 'cat-actions' },
         h('button', { type: 'button', class: 'icon-btn', title: t('Переименовать'), 'aria-label': t('Переименовать'), onclick: name.edit }, '✎'),
-        m.paint_count ? null : deleteIcon({ title: t('Удалить производителя «{0}»?', m.name) }, async () => {
+        m.paint_count || series.some(s => s.manufacturer_id === m.id) ? null : deleteIcon({ title: t('Удалить производителя «{0}»?', m.name) }, async () => {
           try {
             await api('DELETE', `/manufacturers/${m.id}`);
             toast(t('Производитель удалён'), 'ok');

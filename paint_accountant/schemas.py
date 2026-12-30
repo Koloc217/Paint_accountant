@@ -162,6 +162,10 @@ class ManufacturerIn(BaseModel):
     _name = field_validator("name", mode="before")(_clean_required)
 
 
+class SeriesIn(ManufacturerIn):
+    manufacturer_id: int
+
+
 class Manufacturer(BaseModel):
     id: int
     name: str
@@ -173,6 +177,7 @@ class PaintIn(BaseModel):
     an unknown name is added to the manufacturer list."""
 
     name: str = Field(min_length=1, max_length=200)
+    series_id: int | None = None
     manufacturer_id: int | None = None
     manufacturer: str | None = Field(default=None, max_length=100)
     code: str | None = Field(default=None, max_length=50)
@@ -202,6 +207,7 @@ class PaintPatch(BaseModel):
     """Only the fields that are sent get changed. Send null to clear an optional field."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    series_id: int | None = None
     manufacturer_id: int | None = None
     manufacturer: str | None = Field(default=None, min_length=1, max_length=100)
     code: str | None = Field(default=None, max_length=50)
@@ -240,6 +246,8 @@ class Paint(BaseModel):
     uuid: str = Field(description="permanent id for links from other apps; never changes")
     name: str
     manufacturer: str
+    series: str | None = None
+    series_id: int | None = None
     manufacturer_id: int
     code: str | None
     barcode: str | None

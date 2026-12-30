@@ -28,6 +28,7 @@ from .schemas import (
     RouteIn,
     Manufacturer,
     ManufacturerIn,
+    SeriesIn,
     MergeIn,
     MoveIn,
     PaintCreated,
@@ -267,6 +268,8 @@ def list_paints(
     q: str | None = Query(None, description="search in name, manufacturer and code"),
     manufacturer: str | None = Query(None, description="manufacturer name"),
     manufacturer_id: int | None = None,
+    series_id: int | None = None,
+    no_series: bool = False,
     storage_id: int | None = None,
     no_storage: bool = Query(False, description="only paints without a storage"),
     tag_id: list[int] = Query([], description="repeat to require several tags"),
@@ -288,7 +291,7 @@ def list_paints(
         conn,
         q=q,
         manufacturer=manufacturer,
-        manufacturer_id=manufacturer_id,
+        manufacturer_id=manufacturer_id, series_id=series_id, no_series=no_series,
         storage_id=storage_id,
         no_storage=no_storage,
         tag_ids=tag_id,
@@ -435,6 +438,35 @@ def delete_paint(paint_id: int, conn: sqlite3.Connection = Conn):
     except _DOMAIN_ERRORS as exc:
         raise _translate(exc)
     return Response(status_code=204)
+
+
+@router.get("/series", tags=["series"])
+def list_series(conn: sqlite3.Connection = Conn):
+    return repo.list_series(conn)
+
+
+@router.post("/series", status_code=201, tags=["series"])
+def create_series(body: SeriesIn, conn: sqlite3.Connection = Conn):
+    try:
+        return repo.save_series(conn, body.name, manufacturer_id=body.manufacturer_id)
+    except _DOMAIN_ERRORS as exc:
+        raise _translate(exc)
+
+
+@router.patch("/series/{series_id}", tags=["series"])
+def rename_series(series_id: int, body: ManufacturerIn, conn: sqlite3.Connection = Conn):
+    try:
+        return repo.save_series(conn, body.name, series_id=series_id)
+    except _DOMAIN_ERRORS as exc:
+        raise _translate(exc)
+
+
+@router.delete("/series/{series_id}", status_code=204, tags=["series"])
+def delete_series(series_id: int, conn: sqlite3.Connection = Conn):
+    try:
+        repo.delete_series(conn, series_id)
+    except _DOMAIN_ERRORS as exc:
+        raise _translate(exc)
 
 
 # ---------------- manufacturers ----------------
@@ -633,6 +665,8 @@ def export_markdown(
     download: bool = Query(False, description="true: as a file; false: plain text to show or copy"),
     q: str | None = None,
     manufacturer_id: int | None = None,
+    series_id: int | None = None,
+    no_series: bool = False,
     storage_id: int | None = None,
     no_storage: bool = False,
     tag_id: list[int] = Query([]),
@@ -648,7 +682,7 @@ def export_markdown(
 ) -> Response:
     """The paint list as Markdown, with the same filters as /paints."""
     text = export.paints_markdown(
-        conn, level, lang, q=(q or "").strip() or None, manufacturer_id=manufacturer_id, storage_id=storage_id,
+        conn, level, lang, q=(q or "").strip() or None, manufacturer_id=manufacturer_id, series_id=series_id, no_series=no_series, storage_id=storage_id,
         no_storage=no_storage, tag_ids=tag_id, at_hand=at_hand, in_stock=in_stock,
         no_tags=no_tags, no_color=no_color, no_barcode=no_barcode, palette=palette,
         color_group=color_group, paint_type=paint_type)

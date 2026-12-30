@@ -71,16 +71,16 @@ export async function viewStorages(mount) {
 }
 
 export async function viewStorage(mount, id) {
-  const [s, info, storages, tags, makers] = await Promise.all([
+  const [s, info, storages, tags, makers, series] = await Promise.all([
     api('GET', `/storages/${id}`),
     api('GET', '/info').catch(() => ({})),
     api('GET', '/storages'),
     api('GET', '/tags'),
-    api('GET', '/manufacturers'),
+    api('GET', '/manufacturers'), api('GET', '/series'),
   ]);
   if (!storageFilters.has(id)) storageFilters.set(id, newFilters());
   const browser = paintBrowser({
-    f: storageFilters.get(id), storageId: s.id, tags, storages, makers, emptyText: t('Здесь пока пусто'),
+    f: storageFilters.get(id), storageId: s.id, tags, storages, makers, series, emptyText: t('Здесь пока пусто'),
   });
   await browser.refresh();
 

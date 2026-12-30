@@ -10,13 +10,14 @@ import { goBack } from './router.js';
 import { lastManufacturer, photoRecognizer, rememberManufacturer } from './photo.js';
 
 export async function viewPaintForm(mount, id, prefillStorage = null) {
-  const [tags, storages, makers, paint, photo, info] = await Promise.all([
+  const [tags, storages, makers, paint, photo, info, series] = await Promise.all([
     api('GET', '/tags'),
     api('GET', '/storages'),
     api('GET', '/manufacturers'),
     id ? api('GET', `/paints/${id}`) : Promise.resolve(null),
     id ? Promise.resolve(null) : api('GET', '/recognize').catch(() => null),
     api('GET', '/info').catch(() => ({})),
+    api('GET', '/series'),
   ]);
   const lookupOn = !!(info.lookup && info.lookup.upcitemdb);
   const isNew = !paint;
@@ -51,7 +52,9 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
   newMakerInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addMaker(); } });
 
   function selectMaker(id) {
+    const changed = maker.value !== String(id);
     maker.value = String(id);
+    if (changed) drawSeries();
     prevMaker = maker.value;
     newMakerBox.hidden = true;
   }
@@ -77,6 +80,50 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
       }
     }
   }
+  const seriesSelect = h('select', { class: 'input', id: 'f-series' });
+  const seriesName = h('input', { class: 'input grow', maxlength: 100,
+    placeholder: t('Название серии'), 'aria-label': t('Название серии') });
+  const addSeriesBtn = h('button', { type: 'button', class: 'btn', onclick: addSeries }, t('Добавить'));
+  const seriesBox = h('div', { class: 'row', hidden: true, style: 'margin-top:8px' },
+    seriesName, addSeriesBtn,
+    h('button', { type: 'button', class: 'btn ghost', onclick: () => drawSeries(previousSeries) }, t('Отмена')));
+  let previousSeries = '';
+  function drawSeries(value = '') {
+    seriesBox.hidden = true;
+    seriesSelect.disabled = !Number(maker.value);
+    const options = series.filter(s => s.manufacturer_id === Number(maker.value));
+    seriesSelect.replaceChildren(
+      h('option', { value: '' }, seriesSelect.disabled ? t('Выберите производителя') : t('Без серии')),
+      ...options.map(s => h('option', { value: String(s.id) }, s.name)),
+      h('option', { value: NEW }, t('＋ Новая серия…')));
+    previousSeries = options.some(s => s.id === Number(value)) ? String(value) : '';
+    seriesSelect.value = previousSeries;
+  }
+  async function addSeries() {
+    const value = seriesName.value.trim();
+    if (!value || addSeriesBtn.disabled) return seriesName.focus();
+    const manufacturer_id = Number(maker.value);
+    addSeriesBtn.disabled = true;
+    try {
+      const item = await api('POST', '/series', { manufacturer_id, name: value });
+      series.push(item);
+      if (Number(maker.value) === manufacturer_id && seriesSelect.value === NEW) drawSeries(item.id);
+      toast(t('Серия добавлена'), 'ok');
+    } catch (err) {
+      toast(explain(err, t('Такое название уже есть')), 'err');
+    } finally { addSeriesBtn.disabled = false; }
+  }
+  seriesSelect.onchange = () => {
+    seriesBox.hidden = seriesSelect.value !== NEW;
+    if (seriesBox.hidden) previousSeries = seriesSelect.value;
+    else { seriesName.value = ''; seriesName.focus(); }
+  };
+  seriesName.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); addSeries(); }
+  };
+  maker.addEventListener('change', () => { if (maker.value !== NEW) drawSeries(); });
+  drawSeries(p.series_id);
+
   const code = h('input', { class: 'input', id: 'f-code', maxlength: 50, value: p.code || '', autocomplete: 'off' });
   const barcode = h('input', { class: 'input', id: 'f-barcode', maxlength: 100, value: p.barcode || '', inputmode: 'numeric', autocomplete: 'off' });
 
@@ -392,7 +439,9 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
     const hex = normHex(hexText.value);
     if (hex === null) { hexText.focus(); throw new Error(t('Цвет должен быть в виде #rrggbb')); }
     if (!maker.value || maker.value === NEW) { maker.focus(); throw new Error(t('Выберите производителя')); }
+    if (seriesSelect.value === NEW) { seriesName.focus(); throw new Error(t('Добавьте серию или отмените ввод')); }
     const body = {
+      series_id: Number(seriesSelect.value) || null,
       name: name.value.trim(),
       manufacturer_id: Number(maker.value),
       code: code.value.trim() || null,
@@ -481,6 +530,7 @@ export async function viewPaintForm(mount, id, prefillStorage = null) {
     photoBlock ? photoBlock.el : '', // append() would print null as text
     h('div', { class: 'field' }, h('label', { for: 'f-name' }, t('Название')), name),
     h('div', { class: 'field' }, h('label', { for: 'f-maker' }, t('Производитель')), maker, newMakerBox),
+    h('div', { class: 'field' }, h('label', { for: 'f-series' }, t('Серия')), seriesSelect, seriesBox),
     h('div', { class: 'two' },
       h('div', { class: 'field' }, h('label', { for: 'f-code' }, t('Код / артикул')), code),
       h('div', { class: 'field' }, h('label', { for: 'f-barcode' }, t('Штрихкод')),

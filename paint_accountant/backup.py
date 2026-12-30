@@ -40,7 +40,8 @@ _REQUIRED_COLUMNS = {
     "manufacturer": "id name created_at",
     "storage": "id nfc_tag at_hand created_at updated_at is_default copies_storage_id",
     "storage_name": "storage_id lang name",
-    "paint": "id uuid name manufacturer_id code barcode hex created_at updated_at",
+    "series": "id manufacturer_id name",
+    "paint": "id uuid name manufacturer_id series_id code barcode hex created_at updated_at",
     "paint_location": "paint_id storage_id quantity",
     "tag": "id color",
     "tag_name": "tag_id lang name",
@@ -52,8 +53,8 @@ _REQUIRED_COLUMNS = {
 # ======================= CSV =======================
 
 CSV_HEADERS = {
-    "ru": ["Производитель", "Название", "Код", "Цвет (hex)", "Банок", "Где лежит", "Теги", "Штрихкод"],
-    "en": ["Manufacturer", "Name", "Code", "Color (hex)", "Pots", "Where", "Tags", "Barcode"],
+    "ru": ["Производитель", "Название", "Код", "Цвет (hex)", "Банок", "Где лежит", "Теги", "Штрихкод", "Серия"],
+    "en": ["Manufacturer", "Name", "Code", "Color (hex)", "Pots", "Where", "Tags", "Barcode", "Series"],
 }
 NO_STORAGE = {"ru": "без хранилища", "en": "no storage"}
 
@@ -74,7 +75,7 @@ def paints_csv(conn: sqlite3.Connection, lang: str = "ru") -> bytes:
         )
         writer.writerow([
             p["manufacturer"], p["name"], p["code"] or "", p["hex"] or "", p["quantity"],
-            where, ", ".join(tg["names"].get(lang) or tg["name"] for tg in p["tags"]), p["barcode"] or "",
+            where, ", ".join(tg["names"].get(lang) or tg["name"] for tg in p["tags"]), p["barcode"] or "", p["series"] or "",
         ])
     return ("﻿" + buf.getvalue()).encode("utf-8")
 
@@ -155,6 +156,9 @@ def _validate_catalog(conn: sqlite3.Connection) -> dict[str, int]:
             raise BadDump(f"the dump is missing columns in {table}: {', '.join(sorted(missing))}")
     if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
         raise BadDump("the database in the dump has broken references")
+    if conn.execute("""SELECT 1 FROM paint p JOIN series s ON s.id=p.series_id
+                       WHERE p.manufacturer_id != s.manufacturer_id""").fetchone():
+        raise BadDump("series does not belong to manufacturer")
     repo.list_paints(conn)
     return {table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
             for table in _CATALOG_TABLES}
