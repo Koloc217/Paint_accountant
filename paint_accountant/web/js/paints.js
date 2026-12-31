@@ -259,6 +259,8 @@ export function paintBrowser({
     onchange: e => { f.series = e.target.value; refresh(); } });
   function drawSeriesFilter() {
     const items = series.filter(s => !f.maker || String(s.manufacturer_id) === f.maker);
+    seriesSel.hidden = !items.length;
+    if (!items.length) f.series = '';
     if (f.series !== 'none' && !items.some(s => String(s.id) === f.series)) f.series = '';
     seriesSel.replaceChildren(h('option', { value: '' }, t('Все серии')),
       h('option', { value: 'none' }, t('Без серии')),

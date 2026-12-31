@@ -2,7 +2,15 @@ from contextlib import closing
 import sqlite3
 
 from paint_accountant import db, repository
-from scripts.fill_hex import process_database
+from scripts.fill_hex import UnifiedPaintCatalog, process_database
+
+
+def test_ak_swatches_require_matching_brand_and_code(tmp_path):
+    catalog = UnifiedPaintCatalog(tmp_path)
+    assert catalog.match("AK Interactive", "Magenta", "ak-abt 250")[0] == "#9f2050"
+    assert catalog.match("AK", "Pale Brass", "AK672")[0] == "#bfaf92"
+    assert catalog.match("AK", "Magenta")[0] is None
+    assert catalog.match("Vallejo", "Magenta", "AKABT250")[0] is None
 
 
 def test_fill_hex_backs_up_wal_and_keeps_concurrent_manual_color(tmp_path):

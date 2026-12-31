@@ -49,11 +49,14 @@ API: `GET /api/export/paints.md?level=short|full&lang=ru|en&download=true`, with
 
 ### Paint series
 
-Each manufacturer can have its own series. Use **Catalogs → Series** or **New series** in a paint card.
-Series are optional. Existing paints stay unassigned after migration. Changing manufacturer clears the
-old series. To remove a series, first unassign its paints. Use the **No series** filter to review
-unassigned paints. Search, CSV and Markdown exports include the series. Series names are independent
-of tags and are not used to infer HEX values.
+**Catalogs → Series** lists fixed product lines grouped by manufacturer. Paint cards show
+only the selected manufacturer's series. Assignment is optional and manual, including
+after an upgrade. Changing manufacturer clears the selection. Search, CSV and Markdown
+exports include series. Tags and HEX values are independent of series.
+
+Manufacturer sections can be collapsed separately. Deleting a series moves its paints to
+**No series** and preserves stock and locations. A duplicate conflict cancels the operation.
+**Deleted series** restores a line under its original manufacturer without reassigning paints.
 
 ### Filling missing HEX colors (`scripts/fill_hex.py`)
 

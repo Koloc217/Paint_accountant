@@ -28,7 +28,6 @@ from .schemas import (
     RouteIn,
     Manufacturer,
     ManufacturerIn,
-    SeriesIn,
     MergeIn,
     MoveIn,
     PaintCreated,
@@ -441,30 +440,23 @@ def delete_paint(paint_id: int, conn: sqlite3.Connection = Conn):
 
 
 @router.get("/series", tags=["series"])
-def list_series(conn: sqlite3.Connection = Conn):
-    return repo.list_series(conn)
-
-
-@router.post("/series", status_code=201, tags=["series"])
-def create_series(body: SeriesIn, conn: sqlite3.Connection = Conn):
-    try:
-        return repo.save_series(conn, body.name, manufacturer_id=body.manufacturer_id)
-    except _DOMAIN_ERRORS as exc:
-        raise _translate(exc)
-
-
-@router.patch("/series/{series_id}", tags=["series"])
-def rename_series(series_id: int, body: ManufacturerIn, conn: sqlite3.Connection = Conn):
-    try:
-        return repo.save_series(conn, body.name, series_id=series_id)
-    except _DOMAIN_ERRORS as exc:
-        raise _translate(exc)
+def list_series(include_removed: bool = False, conn: sqlite3.Connection = Conn):
+    return repo.list_series(conn, include_removed)
 
 
 @router.delete("/series/{series_id}", status_code=204, tags=["series"])
-def delete_series(series_id: int, conn: sqlite3.Connection = Conn):
+def delete_series(series_id: int, expected_count: int | None = Query(None, ge=0),
+                  conn: sqlite3.Connection = Conn):
     try:
-        repo.delete_series(conn, series_id)
+        repo.delete_series(conn, series_id, expected_count)
+    except _DOMAIN_ERRORS as exc:
+        raise _translate(exc)
+
+
+@router.post("/series/{series_id}/restore", status_code=204, tags=["series"])
+def restore_series(series_id: int, conn: sqlite3.Connection = Conn):
+    try:
+        repo.restore_series(conn, series_id)
     except _DOMAIN_ERRORS as exc:
         raise _translate(exc)
 

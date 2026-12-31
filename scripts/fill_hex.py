@@ -141,6 +141,18 @@ TECHNICAL_KEYWORDS = (
     "light earth",
 )
 
+# Railwaymates / Papermates swatches. Match only by SKU because AK reuses
+# names like Magenta across paint ranges.
+AK_CODE_SWATCHES = {
+    "AKABT001": "#fdfdfd",  # Titanium White
+    "AKABT010": "#ffb128",  # Royal Yellow
+    "AKABT110": "#202020",  # Ivory Black
+    "AKABT235": "#004387",  # Intense Blue
+    "AKABT250": "#9f2050",  # Magenta
+    "AKABT255": "#15262e",  # Paynes Grey
+    "AK672": "#bfaf92",     # Xtreme Metal Pale Brass
+}
+
 # Curated supplementary colors for niche/boxed sets not yet fully indexed in community repos
 SUPPLEMENTARY_COLORS: list[dict[str, Any]] = [
     # Citadel Contrast & Shade updates (2022)
@@ -729,6 +741,8 @@ class UnifiedPaintCatalog:
 
         # Pass 2: Normalized Code Match
         nc = normalize_code(code)
+        if c_brand == "AK" and nc in AK_CODE_SWATCHES:
+            return AK_CODE_SWATCHES[nc], f"Pass 2: Exact Code ({nc}) [CuratedSupplementary]", 1.0, False
         ignored_codes = {"BASE", "AIR", "LAYER", "SHADE", "CONTRAST", "TECHNICAL", "DRY"}
         if nc and len(nc) >= 2 and nc not in ignored_codes:
             rec = self.by_code.get((c_brand, nc))

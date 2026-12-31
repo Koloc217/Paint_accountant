@@ -162,10 +162,6 @@ class ManufacturerIn(BaseModel):
     _name = field_validator("name", mode="before")(_clean_required)
 
 
-class SeriesIn(ManufacturerIn):
-    manufacturer_id: int
-
-
 class Manufacturer(BaseModel):
     id: int
     name: str
