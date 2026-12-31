@@ -205,6 +205,43 @@ def _add_oil_tag(conn: sqlite3.Connection) -> None:
                      [(kw, tag_id) for kw in keywords])
 
 
+# Fixed product lines. Keep user-owned paints unassigned on upgrade.
+SERIES_BY_MAKER = {
+    "AK": ("3rd Generation", "3rd Generation Color Punch", "The Inks", "Quick Gen",
+           "Dual Exo", "ABT 502 Oils", "Xtreme Metal"),
+    "Citadel": ("Base", "Layer", "Contrast", "Shade", "Technical", "Air", "Glaze", "Edge"),
+    "Vallejo": ("Model Color", "Game Color", "Game Color Xpress", "Game Color Special FX",
+                "Metal Color", "True Metallic Metal", "Premium Airbrush Color", "Fantasy Pro",
+                "Mecha Color", "Model Wash", "Game Wash", "Surface Primer", "Diorama FX"),
+    "Green Stuff World": ("Acrylic Colors", "Opaque Colors", "Metallic Colors", "Chrome Metal",
+                          "Chameleon Colorshift", "Dipping Inks", "Intensity Inks", "Wash Inks",
+                          "Fluorescent", "Textures", "Splash Gel", "Maxx"),
+    "Scale75": ("Scalecolor", "Metal N' Alchemy", "Fantasy & Games", "Scalecolor Artist",
+                "Scalecolor Artist Inks"),
+    "Kaleido": ("Metallic", "Clear", "Primer"),
+}
+
+
+def _fixed_series(conn: sqlite3.Connection) -> None:
+    # Keep custom v23 rows and their paint links alongside the starter catalog.
+    for maker, names in SERIES_BY_MAKER.items():
+        conn.executemany("""INSERT OR IGNORE INTO series(manufacturer_id, name)
+                            SELECT id, ? FROM manufacturer WHERE name = ? COLLATE NOCASE""",
+                         [(name, maker) for name in names])
+    for event in ("INSERT", "UPDATE", "DELETE"):
+        conn.execute(f"""CREATE TRIGGER series_fixed_{event} BEFORE {event} ON series
+                         BEGIN SELECT RAISE(ABORT, 'fixed series catalog'); END""")
+    conn.execute("""CREATE TRIGGER series_maker_fixed BEFORE UPDATE OF name ON manufacturer
+                    WHEN NEW.name != OLD.name AND EXISTS
+                        (SELECT 1 FROM series WHERE manufacturer_id=OLD.id)
+                    BEGIN SELECT RAISE(ABORT, 'fixed series manufacturer'); END""")
+    for event, operation in (("insert", "INSERT"), ("update", "UPDATE OF series_id, manufacturer_id")):
+        conn.execute(f"""CREATE TRIGGER paint_series_{event} BEFORE {operation} ON paint
+                         WHEN NEW.series_id IS NOT NULL AND NOT EXISTS
+                            (SELECT 1 FROM series WHERE id=NEW.series_id AND manufacturer_id=NEW.manufacturer_id)
+                         BEGIN SELECT RAISE(ABORT, 'wrong series manufacturer'); END""")
+
+
 # Changes after the baseline, as SQL or as a function taking the open connection; each runs
 # in its own transaction. Entry 0 takes the schema to BASELINE_VERSION + 1.
 MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
@@ -297,6 +334,24 @@ MIGRATIONS: list[str | Callable[[sqlite3.Connection], None]] = [
     DROP INDEX paint_identity_uq;
     CREATE UNIQUE INDEX paint_identity_uq ON paint
         (manufacturer_id, ifnull(series_id, 0), name COLLATE NOCASE, ifnull(code, ''));
+    """,
+    _fixed_series,  # 24
+    # 25 — retain the fixed identity so only the original maker can restore a series.
+    """
+    CREATE TABLE removed_series (
+        series_id INTEGER PRIMARY KEY REFERENCES series(id) ON DELETE CASCADE
+    );
+    CREATE TRIGGER removed_series_empty BEFORE INSERT ON removed_series
+        WHEN EXISTS (SELECT 1 FROM paint WHERE series_id=NEW.series_id)
+        BEGIN SELECT RAISE(ABORT, 'series in use'); END;
+    CREATE TRIGGER removed_series_no_update BEFORE UPDATE ON removed_series
+        BEGIN SELECT RAISE(ABORT, 'cannot move removal'); END;
+    CREATE TRIGGER paint_active_series_insert BEFORE INSERT ON paint
+        WHEN EXISTS (SELECT 1 FROM removed_series WHERE series_id=NEW.series_id)
+        BEGIN SELECT RAISE(ABORT, 'removed series'); END;
+    CREATE TRIGGER paint_active_series_update BEFORE UPDATE OF series_id ON paint
+        WHEN EXISTS (SELECT 1 FROM removed_series WHERE series_id=NEW.series_id)
+        BEGIN SELECT RAISE(ABORT, 'removed series'); END;
     """,
 ]
 

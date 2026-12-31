@@ -437,12 +437,14 @@ def create_manufacturer(conn: sqlite3.Connection, data: dict) -> dict:
 
 
 def update_manufacturer(conn: sqlite3.Connection, manufacturer_id: int, changes: dict) -> dict:
-    get_manufacturer(conn, manufacturer_id)
+    current = get_manufacturer(conn, manufacturer_id)
     name = clean_text(changes.get("name") or "")
-    if name:
+    if name and name != current["name"]:
         with conn:
             if _find_manufacturer(conn, name, exclude_id=manufacturer_id) is not None:
                 raise Conflict(f"manufacturer '{name}' already exists")
+            if conn.execute("SELECT 1 FROM series WHERE manufacturer_id=?", (manufacturer_id,)).fetchone():
+                raise Conflict("manufacturer has fixed series")
             conn.execute("UPDATE manufacturer SET name = ? WHERE id = ?", (name, manufacturer_id))
     return get_manufacturer(conn, manufacturer_id)
 
@@ -457,50 +459,47 @@ def delete_manufacturer(conn: sqlite3.Connection, manufacturer_id: int) -> None:
         conn.execute("DELETE FROM manufacturer WHERE id = ?", (manufacturer_id,))
 
 
-def list_series(conn: sqlite3.Connection) -> list[dict]:
+def list_series(conn: sqlite3.Connection, include_removed: bool = False) -> list[dict]:
     return [dict(row) for row in conn.execute("""
-        SELECT s.id, s.name, s.manufacturer_id, m.name AS manufacturer, count(p.id) AS paint_count
+        SELECT s.id, s.name, s.manufacturer_id, m.name AS manufacturer, count(p.id) AS paint_count,
+               r.series_id IS NOT NULL AS removed
         FROM series s JOIN manufacturer m ON m.id = s.manufacturer_id
         LEFT JOIN paint p ON p.series_id = s.id
+        LEFT JOIN removed_series r ON r.series_id = s.id
+        WHERE ? OR r.series_id IS NULL
         GROUP BY s.id ORDER BY py_lower(m.name), py_lower(s.name)
-    """)]
+    """, (include_removed,))]
 
 
-def save_series(conn: sqlite3.Connection, name: str, *, manufacturer_id: int | None = None,
-                series_id: int | None = None) -> dict:
+def delete_series(conn: sqlite3.Connection, series_id: int, expected_count: int | None = None) -> None:
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        if series_id is not None:
-            row = conn.execute("SELECT manufacturer_id FROM series WHERE id=?", (series_id,)).fetchone()
-            if not row:
-                raise NotFound("series not found")
-            manufacturer_id = row[0]
-        elif not conn.execute("SELECT 1 FROM manufacturer WHERE id=?", (manufacturer_id,)).fetchone():
-            raise InvalidReference("unknown manufacturer")
-        if conn.execute("""SELECT 1 FROM series WHERE manufacturer_id=?
-                           AND py_lower(name)=py_lower(?) AND id IS NOT ?""",
-                        (manufacturer_id, name, series_id)).fetchone():
-            raise Conflict("series already exists")
-        if series_id is None:
-            series_id = conn.execute("INSERT INTO series(manufacturer_id,name) VALUES (?,?)",
-                                     (manufacturer_id, name)).lastrowid
-        else:
-            conn.execute("UPDATE series SET name=? WHERE id=?", (name, series_id))
-        return next(s for s in list_series(conn) if s["id"] == series_id)
-
-
-def delete_series(conn: sqlite3.Connection, series_id: int) -> None:
-    with conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("SELECT 1 FROM paint WHERE series_id=?", (series_id,)).fetchone():
-            raise Conflict("series still has paints")
-        if not conn.execute("DELETE FROM series WHERE id=?", (series_id,)).rowcount:
+        if not conn.execute("""SELECT 1 FROM series WHERE id=?
+                              AND id NOT IN (SELECT series_id FROM removed_series)""", (series_id,)).fetchone():
             raise NotFound("series not found")
+        paints = conn.execute("SELECT id, manufacturer_id, name, code FROM paint WHERE series_id=?",
+                              (series_id,)).fetchall()
+        if len(paints) != (expected_count or 0):
+            raise Conflict("series count changed")
+        try:
+            for paint in paints:
+                _check_paint_unique(conn, paint["manufacturer_id"], paint["name"], paint["code"])
+            conn.execute("UPDATE paint SET series_id=NULL, updated_at=datetime('now') WHERE series_id=?",
+                         (series_id,))
+        except (PaintExists, sqlite3.IntegrityError) as exc:
+            raise Conflict("duplicate without series") from exc
+        conn.execute("INSERT INTO removed_series(series_id) VALUES (?)", (series_id,))
+
+
+def restore_series(conn: sqlite3.Connection, series_id: int) -> None:
+    with conn:
+        if not conn.execute("DELETE FROM removed_series WHERE series_id=?", (series_id,)).rowcount:
+            raise NotFound("removed series not found")
 
 
 def _check_series(conn, maker_id, series_id):
     if series_id is not None and not conn.execute(
-        "SELECT 1 FROM series WHERE id=? AND manufacturer_id=?", (series_id, maker_id)
+        "SELECT 1 FROM series WHERE id=? AND manufacturer_id=? AND id NOT IN (SELECT series_id FROM removed_series)", (series_id, maker_id)
     ).fetchone():
         raise InvalidReference("series does not belong to manufacturer")
 

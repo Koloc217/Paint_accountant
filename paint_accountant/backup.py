@@ -41,6 +41,7 @@ _REQUIRED_COLUMNS = {
     "storage": "id nfc_tag at_hand created_at updated_at is_default copies_storage_id",
     "storage_name": "storage_id lang name",
     "series": "id manufacturer_id name",
+    "removed_series": "series_id",
     "paint": "id uuid name manufacturer_id series_id code barcode hex created_at updated_at",
     "paint_location": "paint_id storage_id quantity",
     "tag": "id color",
@@ -159,6 +160,8 @@ def _validate_catalog(conn: sqlite3.Connection) -> dict[str, int]:
     if conn.execute("""SELECT 1 FROM paint p JOIN series s ON s.id=p.series_id
                        WHERE p.manufacturer_id != s.manufacturer_id""").fetchone():
         raise BadDump("series does not belong to manufacturer")
+    if conn.execute("SELECT 1 FROM paint JOIN removed_series USING(series_id)").fetchone():
+        raise BadDump("paint references a removed series")
     repo.list_paints(conn)
     return {table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
             for table in _CATALOG_TABLES}

@@ -9,12 +9,12 @@ import { filters, resetListFilters } from './paints.js';
 let catalogSection = 'makers';
 
 export async function viewCatalogs(mount) {
-  const [makers, tags, series] = await Promise.all([api('GET', '/manufacturers'), api('GET', '/tags'), api('GET', '/series')]);
+  const [makers, tags, series] = await Promise.all([api('GET', '/manufacturers'), api('GET', '/tags'), api('GET', '/series?include_removed=true')]);
   const body = h('div', { class: 'card-list' });
   const draw = () => body.replaceChildren(...(catalogSection === 'makers' ? manufacturersSection(makers, series)
     : catalogSection === 'series' ? seriesSection(makers, series) : tagsSection(tags)));
   const seg = h('div', { class: 'seg catalog-seg', role: 'group', 'aria-label': t('Раздел') },
-    [['makers', t('Производители ({0})', makers.length)], ['series', t('Серии ({0})', series.length)], ['tags', t('Теги ({0})', tags.length)]].map(([value, label]) => {
+    [['makers', t('Производители ({0})', makers.length)], ['series', t('Серии ({0})', series.filter(s => !s.removed).length)], ['tags', t('Теги ({0})', tags.length)]].map(([value, label]) => {
       const b = h('button', { type: 'button', 'data-section': value, 'aria-pressed': String(value === catalogSection) }, label);
       b.addEventListener('click', () => {
         catalogSection = value;
@@ -103,35 +103,57 @@ function catRow({ lead, name, sub, count, onOpen, actions }) {
   return h('div', { class: 'cat-row' }, lead, info, h('span', { class: 'chev' }, '›'), actions);
 }
 
+const foldedSeries = new Set();
+
 function seriesSection(makers, series) {
-  const maker = h('select', { class: 'input', required: true, 'aria-label': t('Производитель') },
-    h('option', { value: '' }, t('Выберите производителя')),
-    makers.map(m => h('option', { value: String(m.id) }, m.name)));
-  const add = addRow(t('Название серии'), async name => {
-    try {
-      await api('POST', '/series', { name, manufacturer_id: Number(maker.value) });
-      toast(t('Серия добавлена'), 'ok');
-      return true;
-    } catch (err) { toast(explain(err, t('Такое название уже есть')), 'err'); }
-  }, maker);
-  add.classList.add('series-add');
-  const rows = series.map(s => {
-    const name = editableName(s, {
-      save: value => api('PATCH', '/series/' + s.id, { name: value }),
-      label: t('Название серии'), maxlength: 100,
-    });
-    return catRow({
-      name, sub: s.manufacturer, count: s.paint_count, onOpen: () => showPaintsOf('series', s.id),
-      actions: h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'icon-btn', title: t('Переименовать'),
-          'aria-label': t('Переименовать'), onclick: name.edit }, '✎'),
-        s.paint_count ? null : deleteIcon({ title: t('Удалить серию «{0}»?', s.name) }, async () => {
-          try { await api('DELETE', '/series/' + s.id); render(); }
-          catch (err) { toast(explain(err), 'err'); }
-        })),
-    });
+  const groups = makers.flatMap(m => {
+    const items = series.filter(s => !s.removed && s.manufacturer_id === m.id);
+    if (!items.length) return [];
+    const list = h('div', { class: 'card-list', id: 'series-' + m.id }, items.map(s => catRow({
+      name: { el: h('span', { class: 'cat-title' }, s.name) },
+      count: s.paint_count, onOpen: () => showPaintsOf('series', s.id),
+      actions: deleteIcon({
+        title: t('Удалить серию «{0}»?', m.name + ' · ' + s.name),
+        text: s.paint_count ? t('Краски перейдут в «Без серии» ({0}). Банки и хранилища сохранятся.', s.paint_count)
+          : t('Серию можно вернуть из списка удалённых.'),
+      }, async () => {
+        try {
+          await api('DELETE', '/series/' + s.id + '?expected_count=' + s.paint_count);
+          render();
+        } catch (err) {
+          toast(explain(err, err.message === 'duplicate without series'
+            ? t('Удаление создаст дубли. Проверьте краски без серии.')
+            : t('Количество красок изменилось. Обновите страницу.')), 'err');
+        }
+      }),
+    })));
+    const label = h('span', { class: 'series-action' });
+    const button = h('button', { type: 'button', class: 'series-toggle', 'aria-controls': list.id },
+      h('span', null, m.name), label);
+    function sync() {
+      list.hidden = foldedSeries.has(m.id);
+      button.setAttribute('aria-expanded', String(!list.hidden));
+      label.textContent = list.hidden ? t('Развернуть') : t('Свернуть');
+    }
+    button.onclick = () => {
+      if (list.hidden) foldedSeries.delete(m.id);
+      else foldedSeries.add(m.id);
+      sync();
+    };
+    sync();
+    return [h('h2', { class: 'series-heading' }, button), list];
   });
-  return [add, ...rows];
+  const removed = series.filter(s => s.removed);
+  if (removed.length) groups.push(h('details', { class: 'removed-series' },
+    h('summary', null, t('Удалённые серии ({0})', removed.length)),
+    h('p', { class: 'muted small' }, t('Восстановится только серия. Краски останутся без изменений.')),
+    removed.map(s => h('div', { class: 'cat-row' },
+      h('span', { class: 'grow' }, s.manufacturer + ' · ' + s.name),
+      h('button', { type: 'button', class: 'btn small-btn', onclick: async () => {
+        try { await api('POST', '/series/' + s.id + '/restore'); render(); }
+        catch (err) { toast(explain(err), 'err'); }
+      } }, t('Восстановить'))))));
+  return groups;
 }
 
 function manufacturersSection(makers, series) {
@@ -154,9 +176,9 @@ function manufacturersSection(makers, series) {
       name,
       count: m.paint_count,
       onOpen: () => showPaintsOf('maker', m.id),
-      actions: h('div', { class: 'cat-actions' },
+      actions: series.some(s => s.manufacturer_id === m.id) ? null : h('div', { class: 'cat-actions' },
         h('button', { type: 'button', class: 'icon-btn', title: t('Переименовать'), 'aria-label': t('Переименовать'), onclick: name.edit }, '✎'),
-        m.paint_count || series.some(s => s.manufacturer_id === m.id) ? null : deleteIcon({ title: t('Удалить производителя «{0}»?', m.name) }, async () => {
+        m.paint_count ? null : deleteIcon({ title: t('Удалить производителя «{0}»?', m.name) }, async () => {
           try {
             await api('DELETE', `/manufacturers/${m.id}`);
             toast(t('Производитель удалён'), 'ok');
